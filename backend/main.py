@@ -1,5 +1,6 @@
 """SewerGuard Smart Sewer Entry and Worker Safety API."""
 
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -37,13 +38,19 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="SewerGuard API", description="API for sewer sensors, worker entry, safety alerts, and devices.",
               version="1.0.0", lifespan=lifespan)
 
+cors_origins_env = os.getenv("CORS_ORIGINS", "")
+allowed_origins = [
+    "http://localhost:3000", "http://127.0.0.1:3000",
+    "http://localhost:5173", "http://127.0.0.1:5173",
+    "http://localhost:5175", "http://127.0.0.1:5175",
+    "https://frontend-mu-brown-avyjlqp4ee.vercel.app",
+]
+if cors_origins_env:
+    allowed_origins.extend([o.strip() for o in cors_origins_env.split(",") if o.strip()])
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000", "http://127.0.0.1:3000",
-        "http://localhost:5173", "http://127.0.0.1:5173",
-        "http://localhost:5175", "http://127.0.0.1:5175",
-    ],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
