@@ -19,16 +19,29 @@ export const EntryAuthPage: React.FC = () => {
     gas,
     water,
     fan,
+    hardware,
+    dataMode,
     updatePreCheck,
     authorizeEntryAction,
     sealManholeAction,
     triggerEmergencyAlert,
   } = useSewer();
 
-  // Evaluate real condition tests
-  const isAtmosphereSafe = gas.co < 35 && gas.methane < 10 && gas.oxygen >= 19.5;
-  const isWaterSafe = water.distanceCm >= 60;
-  const isFanPurged = fan.speed > 0;
+  // Evaluate real condition tests (never authorize when offline or simulated)
+  const isAtmosphereSafe =
+    dataMode === 'HARDWARE_LIVE' &&
+    gas.coRaw !== null &&
+    gas.methaneRaw !== null &&
+    gas.coRaw > 10 &&
+    gas.coRaw < 2000 &&
+    gas.methaneRaw > 10 &&
+    gas.methaneRaw < 2000;
+  const isWaterSafe =
+    dataMode === 'HARDWARE_LIVE' &&
+    Boolean(water.water1Online && water.water2Online) &&
+    water.distanceCm !== null &&
+    water.distanceCm >= 35;
+  const isFanPurged = fan.speed > 0 || (dataMode === 'HARDWARE_LIVE' && hardware.safetyStatus === 'SAFE');
   const isRfidVerified = entryAuth.preChecks.rfidVerified;
   const isAttendantChecked = entryAuth.preChecks.surfaceAttendantReady;
 
@@ -162,7 +175,7 @@ export const EntryAuthPage: React.FC = () => {
                   </Badge>
                 </h4>
                 <p className="text-xs font-mono text-deep-graphite/60 mt-0.5">
-                  CO: {gas.co} ppm (limit &lt;35) | CH4: {gas.methane}% (limit &lt;10%) | O2: {gas.oxygen}% (min 19.5%)
+                  CO Raw: {gas.coRaw ?? '--'} ADC (warn &ge;2000) | CH4 Raw: {gas.methaneRaw ?? '--'} ADC (warn &ge;2000) | O2 Sensor: Not Installed
                 </p>
               </div>
             </div>
@@ -190,13 +203,13 @@ export const EntryAuthPage: React.FC = () => {
                   </Badge>
                 </h4>
                 <p className="text-xs font-mono text-deep-graphite/60 mt-0.5">
-                  Sonar Clearance: {water.distanceCm} cm | Current Inflow: {water.flowRateLps} L/s (Safety Threshold &gt; 60cm)
+                  W1: {water.water1Online && water.water1Cm !== null ? `${water.water1Cm.toFixed(1)} cm` : 'OFFLINE'} | W2: {water.water2Online && water.water2Cm !== null ? `${water.water2Cm.toFixed(1)} cm` : 'OFFLINE'} (Safety Threshold &ge; 35cm)
                 </p>
               </div>
             </div>
 
             <div className="text-xs font-mono text-deep-graphite/70 font-semibold self-end sm:self-center">
-              Transducer: HC-SR04
+              Transducers: Dual JSN-SR04T
             </div>
           </div>
 

@@ -5,22 +5,96 @@
 
 export interface BackendSensorReading {
   id: number;
-  gas_level: number;
-  temperature: number;
-  humidity: number;
-  water_level: number;
+  gas_level: number | null;
+  temperature: number | null;
+  humidity: number | null;
+  water_level: number | null;
   recorded_at: string;
   h2s_level?: number | null;
   co_level?: number | null;
   methane_level?: number | null;
   oxygen_level?: number | null;
+
+  // Extended ESP32 hardware fields
+  data_source?: 'hardware' | 'simulator' | 'legacy' | string;
+  device_id?: string | null;
+  co_raw?: number | null;
+  co_mv?: number | null;
+  methane_raw?: number | null;
+  methane_mv?: number | null;
+  water1_cm?: number | null;
+  water2_cm?: number | null;
+  water1_online?: boolean | null;
+  water2_online?: boolean | null;
+  mpu_online?: boolean | null;
+  imu_chip?: string | null;
+  accel_x?: number | null;
+  accel_y?: number | null;
+  accel_z?: number | null;
+  accel_magnitude?: number | null;
+  gyro_x?: number | null;
+  gyro_y?: number | null;
+  gyro_z?: number | null;
+  gyro_magnitude?: number | null;
+  imu_temp_c?: number | null;
+  fall_detected?: boolean | null;
+  rfid_online?: boolean | null;
+  worker_uid?: string | null;
+  worker_present?: boolean | null;
+  gas_danger?: boolean | null;
+  gas_warning?: boolean | null;
+  water_danger?: boolean | null;
+  water_warning?: boolean | null;
+  worker_emergency?: boolean | null;
+  sensor_fault?: boolean | null;
+  safety_status?: 'SAFE' | 'CAUTION' | 'DANGER' | null;
+  buzzer_on?: boolean | null;
+  fan_on?: boolean | null;
+  led_state?: string | null;
+  wifi_rssi?: number | null;
+  uptime_ms?: number | null;
+  status_reason?: string | null;
+}
+
+export interface BackendHardwareDevice {
+  device_id: string;
+  online: boolean;
+  connection_status: 'ONLINE' | 'OFFLINE';
+  seconds_since_last_seen: number | null;
+  last_seen_at: string;
+  wifi_rssi: number | null;
+  uptime_ms: number | null;
+  firmware_version: string | null;
+  safety_status: 'SAFE' | 'CAUTION' | 'DANGER' | null;
+  status_reason: string | null;
+  co_raw: number | null;
+  co_mv: number | null;
+  methane_raw: number | null;
+  methane_mv: number | null;
+  water1_cm: number | null;
+  water2_cm: number | null;
+  water1_online: boolean | null;
+  water2_online: boolean | null;
+  mpu_online: boolean | null;
+  imu_chip: string | null;
+  fall_detected: boolean | null;
+  rfid_online: boolean | null;
+  worker_uid: string | null;
+  worker_present: boolean | null;
+  buzzer_on: boolean | null;
+  fan_on: boolean | null;
+  led_state: string | null;
+  gas_danger: boolean | null;
+  water_danger: boolean | null;
+  worker_emergency: boolean | null;
+  sensor_fault: boolean | null;
 }
 
 export interface SensorReadingCreate {
   gas_level?: number | null;
-  temperature: number;
-  humidity: number;
-  water_level: number;
+  temperature?: number | null;
+  humidity?: number | null;
+  water_level?: number | null;
   h2s_level?: number | null;
   co_level?: number | null;
   methane_level?: number | null;
@@ -59,12 +133,15 @@ export interface BackendAlert {
   severity: 'info' | 'warning' | 'critical';
   resolved: boolean;
   created_at: string;
+  source?: string | null;
+  device_id?: string | null;
 }
 
 export interface AlertCreate {
   alert_type: string;
   message: string;
   severity?: 'info' | 'warning' | 'critical';
+  source?: string;
 }
 
 export interface FanCommand {
@@ -83,6 +160,14 @@ export interface BackendSystemStatus {
   active_alerts: number;
   fan: BackendFanState;
   registered_workers: number;
+  device_online?: boolean;
+  device_status?: 'ONLINE' | 'OFFLINE';
+  device_last_seen_at?: string | null;
+  hardware_device?: BackendHardwareDevice | null;
+  latest_hardware_reading?: BackendSensorReading | null;
+  latest_simulator_reading?: BackendSensorReading | null;
+  latest_worker_scan?: WorkerScanOut | null;
+  simulator_running?: boolean;
 }
 
 export interface HazardAssessment {
@@ -134,7 +219,7 @@ class ApiService {
 
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 6000); // 6s timeout
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
 
       const response = await fetch(url, {
         ...options,
@@ -175,12 +260,18 @@ class ApiService {
   }
 
   // 2. Sensor Endpoints
-  public async getLatestSensorReading(): Promise<BackendSensorReading> {
-    return this.request<BackendSensorReading>('/api/sensors/latest');
+  public async getLatestSensorReading(source?: 'hardware' | 'simulator'): Promise<BackendSensorReading> {
+    const q = source ? `?source=${source}` : '';
+    return this.request<BackendSensorReading>(`/api/sensors/latest${q}`);
   }
 
-  public async getSensorHistory(limit: number = 100): Promise<BackendSensorReading[]> {
-    return this.request<BackendSensorReading[]>(`/api/sensors/history?limit=${limit}`);
+  public async getLatestHardwareReading(): Promise<BackendSensorReading> {
+    return this.request<BackendSensorReading>('/api/sensors/latest/hardware');
+  }
+
+  public async getSensorHistory(limit: number = 100, source?: 'hardware' | 'simulator'): Promise<BackendSensorReading[]> {
+    const q = source ? `&source=${source}` : '';
+    return this.request<BackendSensorReading[]>(`/api/sensors/history?limit=${limit}${q}`);
   }
 
   public async createSensorReading(data: SensorReadingCreate): Promise<BackendSensorReading> {
@@ -209,9 +300,14 @@ class ApiService {
     });
   }
 
+  public async getWorkerScans(limit: number = 25): Promise<WorkerScanOut[]> {
+    return this.request<WorkerScanOut[]>(`/api/workers/scans?limit=${limit}`);
+  }
+
   // 4. Alert Endpoints
-  public async getAlerts(limit: number = 100): Promise<BackendAlert[]> {
-    return this.request<BackendAlert[]>(`/api/alerts?limit=${limit}`);
+  public async getAlerts(limit: number = 100, source?: string): Promise<BackendAlert[]> {
+    const q = source ? `&source=${source}` : '';
+    return this.request<BackendAlert[]>(`/api/alerts?limit=${limit}${q}`);
   }
 
   public async createAlert(data: AlertCreate): Promise<BackendAlert> {
@@ -221,7 +317,22 @@ class ApiService {
     });
   }
 
-  // 5. Device Endpoints (Fan)
+  public async resolveAlert(alertId: number): Promise<BackendAlert> {
+    return this.request<BackendAlert>(`/api/alerts/${alertId}/resolve`, {
+      method: 'POST',
+    });
+  }
+
+  // 5. Device Endpoints
+  public async getDevicesStatus(): Promise<{
+    online: boolean;
+    connection_status: 'ONLINE' | 'OFFLINE';
+    primary_device: BackendHardwareDevice | null;
+    devices: BackendHardwareDevice[];
+  }> {
+    return this.request('/api/devices/status');
+  }
+
   public async setFan(command: FanCommand): Promise<BackendFanState> {
     return this.request<BackendFanState>('/api/devices/fan', {
       method: 'POST',

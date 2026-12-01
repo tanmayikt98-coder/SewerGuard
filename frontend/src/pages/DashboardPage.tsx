@@ -20,6 +20,9 @@ import {
   Info,
   Play,
   Square,
+  BellRing,
+  WifiOff,
+  Cpu,
 } from 'lucide-react';
 import { useSewer } from '../context/SewerContext';
 import { StatCard } from '../components/common/StatCard';
@@ -41,6 +44,9 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
     water,
     climate,
     hazard,
+    hardware,
+    dataMode,
+    backendState,
     workerMovement,
     lastScan,
     entryAuth,
@@ -50,25 +56,25 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
     simulatorRunning,
     startSimulator,
     stopSimulator,
+    exitSimulatorMode,
   } = useSewer();
 
-  // Status badge style
   const statusConfig = {
     SECURE: {
       label: 'SYSTEM SECURE',
-      sub: 'All atmospheric and environmental parameters within safe limits',
+      sub: 'All connected sensors within configured safety limits',
       variant: 'safe' as const,
       icon: ShieldCheck,
     },
     ENTRY_GRANTED: {
       label: 'ENTRY AUTHORIZED',
-      sub: 'Active underground inspection in progress with surface lock released',
+      sub: 'Active underground inspection with verified hardware & RFID badge',
       variant: 'cobalt' as const,
       icon: ShieldCheck,
     },
     WARNING: {
-      label: 'ELEVATED RISK',
-      sub: 'Advisory threshold exceeded. Automated ventilation monitoring active',
+      label: 'ELEVATED RISK / CAUTION',
+      sub: 'Warning threshold or offline/degraded sensor detected',
       variant: 'warning' as const,
       icon: AlertTriangle,
     },
@@ -80,23 +86,77 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
     },
     EVACUATE: {
       label: 'EVACUATION PROTOCOL',
-      sub: 'Atmosphere lethal or flood surge imminent. Solenoid sealed for safety',
+      sub: 'Critical local hardware emergency active!',
       variant: 'danger' as const,
       icon: ShieldAlert,
     },
   }[systemStatus];
 
   const StatusIcon = statusConfig.icon;
-
-  // Hazard classification style
   const hazardVariant = hazard.overall_status === 'DANGER' ? 'danger' : hazard.overall_status === 'CAUTION' ? 'warning' : 'safe';
+  const isEmergency = dataMode !== 'SIMULATOR'
+    ? hardware.deviceOnline && (hardware.safetyStatus === 'DANGER' || hardware.fallDetected || hardware.gasDanger || hardware.waterDanger)
+    : hazard.overall_status === 'DANGER' || systemStatus === 'CRITICAL' || systemStatus === 'EVACUATE';
+
+  const latestTsText = dataMode === 'SIMULATOR'
+    ? (climate.recordedAt ? new Date(climate.recordedAt).toLocaleString() : 'Simulator Active')
+    : (hardware.recordedAt ? new Date(hardware.recordedAt).toLocaleString() : 'No hardware packet received yet');
 
   return (
     <div className="space-y-6">
+      {/* 0. PROMINENT EMERGENCY WARNING BANNER (When hardware or sim DANGER is active) */}
+      {isEmergency && (
+        <div className="rounded-2xl border-2 border-emergency-red bg-emergency-red text-white p-5 shadow-lg animate-pulse">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <BellRing className="w-7 h-7 shrink-0 mt-0.5" />
+              <div>
+                <div className="text-xs font-mono uppercase tracking-widest text-white/80 font-bold">
+                  {dataMode === 'SIMULATOR' ? 'SIMULATOR EMERGENCY ACTIVE' : 'REAL HARDWARE EMERGENCY ALERT'}
+                </div>
+                <h3 className="text-xl font-extrabold editorial-header">
+                  DANGER: {dataMode === 'SIMULATOR' ? hazard.summary_messages.join(' ') : (hardware.statusReason || 'Critical Safety Threshold Exceeded')}
+                </h3>
+                {dataMode !== 'SIMULATOR' && (
+                  <p className="text-xs font-mono text-white/90 mt-1">
+                    CO Raw: {hardware.coRaw ?? '--'} | Methane Raw: {hardware.methaneRaw ?? '--'} | W1: {hardware.water1Online && hardware.water1Cm !== null ? `${hardware.water1Cm.toFixed(1)}cm` : 'OFFLINE'} | W2: {hardware.water2Online && hardware.water2Cm !== null ? `${hardware.water2Cm.toFixed(1)}cm` : 'OFFLINE'} | Buzzer: {hardware.buzzerOn ? 'ON' : 'OFF'} | Fan Relay: {hardware.fanOn ? 'ON' : 'OFF'}
+                  </p>
+                )}
+              </div>
+            </div>
+            <button
+              onClick={() => onNavigate('emergency-alerts')}
+              className="px-4 py-2 rounded-xl bg-white text-emergency-red font-mono text-xs font-bold shrink-0 shadow"
+            >
+              View Emergency Log
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 0B. DEVICE OFFLINE NOTICE (When in hardware mode and ESP32 is disconnected) */}
+      {dataMode === 'HARDWARE_OFFLINE' && (
+        <div className="rounded-2xl border border-amber-500/50 bg-amber-500/10 text-amber-950 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <WifiOff className="w-5 h-5 text-amber-700 shrink-0" />
+            <div className="text-xs font-mono">
+              <span className="font-bold uppercase tracking-wider">ESP32 DEVICE OFFLINE:</span>{' '}
+              No hardware reading received in the last 12 seconds. Local ESP32 safety continues underground independently of the website.
+              {hardware.recordedAt && (
+                <span className="block text-[11px] text-amber-900/80 mt-0.5">
+                  Last known hardware reading: {new Date(hardware.recordedAt).toLocaleString()}
+                </span>
+              )}
+            </div>
+          </div>
+          <Badge variant="warning" size="sm">DEVICE OFFLINE</Badge>
+        </div>
+      )}
+
       {/* 1. HERO SYSTEM STATUS & HAZARD CLASSIFICATION BANNER */}
       <div
         className={`rounded-2xl border p-6 transition-all duration-300 shadow-sm ${
-          hazard.overall_status === 'DANGER' || systemStatus === 'CRITICAL' || systemStatus === 'EVACUATE'
+          isEmergency
             ? 'bg-emergency-red/10 border-emergency-red/50 text-emergency-red-dark'
             : hazard.overall_status === 'CAUTION' || systemStatus === 'WARNING'
             ? 'bg-amber-500/10 border-amber-500/40 text-amber-900'
@@ -107,7 +167,7 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
           <div className="flex items-start gap-4">
             <div
               className={`p-3.5 rounded-2xl ${
-                hazard.overall_status === 'DANGER' || systemStatus === 'CRITICAL' || systemStatus === 'EVACUATE'
+                isEmergency
                   ? 'bg-emergency-red text-white animate-pulse'
                   : hazard.overall_status === 'CAUTION' || systemStatus === 'WARNING'
                   ? 'bg-amber-500 text-white'
@@ -120,36 +180,53 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
             <div>
               <div className="flex flex-wrap items-center gap-2 mb-1">
                 <span className="text-xs font-mono tracking-widest text-deep-graphite/60 uppercase">
-                  MANHOLE SECTOR #04
+                  {dataMode === 'SIMULATOR' ? 'SIMULATOR BENCH' : `NODE: ${hardware.deviceId}`}
                 </span>
-                <Badge variant={statusConfig.variant} size="sm" dot>
-                  {statusConfig.label}
+                <Badge variant={backendState.deviceOnline ? 'safe' : 'danger'} size="sm" dot>
+                  {backendState.deviceOnline ? 'DEVICE ONLINE' : 'DEVICE OFFLINE'}
+                </Badge>
+                <Badge variant={dataMode === 'SIMULATOR' ? 'warning' : dataMode === 'HARDWARE_LIVE' ? 'cobalt' : 'sand'} size="sm">
+                  {dataMode === 'SIMULATOR' ? 'SIMULATOR DATA' : dataMode === 'HARDWARE_LIVE' ? 'LIVE HARDWARE DATA' : 'NO LIVE STREAM'}
                 </Badge>
                 <Badge variant={hazardVariant} size="sm">
-                  HAZARD: {hazard.overall_status}
+                  STATUS: {dataMode === 'SIMULATOR' ? hazard.overall_status : (hardware.safetyStatus || hazard.overall_status)}
                 </Badge>
-                {gas.dataSource === 'SIMULATED' && (
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/20 text-amber-800 border border-amber-500/30 font-semibold">
-                    [DEMO DATA BENCH]
-                  </span>
-                )}
               </div>
               <h2 className="text-2xl lg:text-3xl font-extrabold editorial-header tracking-tight text-deep-graphite">
-                {hazard.overall_status === 'DANGER' ? 'CRITICAL HAZARD DETECTED' : hazard.overall_status === 'CAUTION' ? 'ATMOSPHERIC ADVISORY (CAUTION)' : statusConfig.label}
+                {isEmergency
+                  ? 'CRITICAL HAZARD DETECTED'
+                  : dataMode === 'HARDWARE_OFFLINE'
+                  ? 'AWAITING ESP32 HARDWARE CONNECTION'
+                  : hazard.overall_status === 'CAUTION'
+                  ? 'SYSTEM CAUTION ADVISORY'
+                  : statusConfig.label}
               </h2>
               <p className="text-xs font-mono text-deep-graphite/70 mt-1 max-w-2xl">
                 {hazard.summary_messages.join(' ')}
+              </p>
+              <p className="text-[11px] font-mono text-deep-graphite/60 mt-1 flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-cobalt" />
+                <span>Latest reading timestamp: {latestTsText}</span>
+                {dataMode === 'HARDWARE_LIVE' && hardware.wifiRssi !== null && (
+                  <span className="ml-2">| Wi-Fi RSSI: {hardware.wifiRssi} dBm</span>
+                )}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {/* Simulator toggle button */}
-            {simulatorRunning ? (
+            {dataMode === 'SIMULATOR' ? (
+              <button
+                onClick={exitSimulatorMode}
+                className="px-3.5 py-2.5 rounded-xl bg-cobalt hover:bg-cobalt-light text-white text-xs font-mono font-bold flex items-center gap-1.5 shadow-sm transition-all"
+              >
+                <Cpu className="w-3.5 h-3.5" />
+                <span>Live Hardware</span>
+              </button>
+            ) : simulatorRunning ? (
               <button
                 onClick={() => stopSimulator()}
                 className="px-3.5 py-2.5 rounded-xl bg-emergency-red hover:bg-emergency-red/80 text-white text-xs font-mono font-bold flex items-center gap-1.5 shadow-sm transition-all"
-                title="Stop background simulator"
               >
                 <Square className="w-3.5 h-3.5 fill-current" />
                 <span>Stop Sim</span>
@@ -158,7 +235,6 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
               <button
                 onClick={() => startSimulator('normal')}
                 className="px-3.5 py-2.5 rounded-xl bg-safe-green hover:bg-safe-green/80 text-white text-xs font-mono font-bold flex items-center gap-1.5 shadow-sm transition-all"
-                title="Start background simulator"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
                 <span>Start Sim</span>
@@ -176,12 +252,11 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
               onClick={() => onNavigate('entry-authorization')}
               className="px-4 py-2.5 rounded-xl border border-bomb-beige bg-white hover:bg-bomb-beige/30 text-deep-graphite text-xs font-mono font-semibold transition-all"
             >
-              <span>Solenoid Interlock</span>
+              <span>Entry Check</span>
             </button>
           </div>
         </div>
 
-        {/* Safety Disclaimer Banner */}
         <div className="mt-4 pt-3 border-t border-current/15 flex items-center gap-2 text-[11px] font-mono text-deep-graphite/70">
           <Info className="w-4 h-4 text-amber-600 shrink-0" />
           <span>
@@ -190,144 +265,256 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
         </div>
       </div>
 
-      {/* 2. PRIMARY TELEMETRY SENSOR GRID — INDIVIDUAL GASES & SENSORS */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
-        {/* Carbon Monoxide CO */}
-        <StatCard
-          label="Carbon Monoxide (CO)"
-          value={gas.co}
-          unit="ppm"
-          sensorId="MQ7-CO-01"
-          dataSource={gas.dataSource}
-          icon={Flame}
-          status={
-            hazard.co_status === 'DANGER'
-              ? 'danger'
-              : hazard.co_status === 'CAUTION'
-              ? 'warning'
-              : 'safe'
-          }
-          badgeText={hazard.co_status}
-          subValue={`Safe <35 | Caution 35-100 | Danger >100 ppm`}
-        />
+      {/* 2. PRIMARY TELEMETRY SENSOR GRID */}
+      {dataMode === 'SIMULATOR' ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
+          <StatCard
+            label="Carbon Monoxide (CO)"
+            value={gas.co ?? '--'}
+            unit="ppm"
+            sensorId="SIM-MQ7"
+            dataSource="SIMULATED"
+            icon={Flame}
+            status={hazard.co_status === 'DANGER' ? 'danger' : hazard.co_status === 'CAUTION' ? 'warning' : 'safe'}
+            badgeText={hazard.co_status}
+            subValue="Safe <35 | Danger >100 ppm"
+          />
+          <StatCard
+            label="Hydrogen Sulfide (H₂S)"
+            value={gas.h2s ?? '--'}
+            unit="ppm"
+            sensorId="SIM-H2S"
+            dataSource="SIMULATED"
+            icon={Wind}
+            status={hazard.h2s_status === 'DANGER' ? 'danger' : hazard.h2s_status === 'CAUTION' ? 'warning' : 'safe'}
+            badgeText={hazard.h2s_status}
+            subValue="Simulator only"
+          />
+          <StatCard
+            label="Methane (CH₄)"
+            value={gas.methaneLelPct !== null ? `${gas.methaneLelPct}%` : '--'}
+            unit="LEL"
+            sensorId="SIM-MQ4"
+            dataSource="SIMULATED"
+            icon={Activity}
+            status={hazard.methane_status === 'DANGER' ? 'danger' : hazard.methane_status === 'CAUTION' ? 'warning' : 'safe'}
+            badgeText={hazard.methane_status}
+            subValue={`${gas.methane ?? '--'} ppm (Simulated)`}
+          />
+          <StatCard
+            label="Oxygen (O₂ Vol)"
+            value={gas.oxygen !== null ? `${gas.oxygen}%` : '--'}
+            unit=""
+            sensorId="SIM-O2"
+            dataSource="SIMULATED"
+            icon={Activity}
+            status={hazard.oxygen_status === 'DANGER' ? 'danger' : hazard.oxygen_status === 'CAUTION' ? 'warning' : 'safe'}
+            badgeText={hazard.oxygen_status}
+            subValue="Simulator only (No O₂ sensor)"
+          />
+          <StatCard
+            label="Water Clearance"
+            value={water.distanceCm ?? '--'}
+            unit="cm"
+            sensorId="SIM-SONAR"
+            dataSource="SIMULATED"
+            icon={Waves}
+            status={hazard.water_status === 'DANGER' ? 'danger' : hazard.water_status === 'CAUTION' ? 'warning' : 'safe'}
+            badgeText={hazard.water_status}
+            subValue={`Depth: ${water.waterDepthCm ?? '--'} cm`}
+          />
+          <StatCard
+            label="Simulated Climate"
+            value={climate.temperatureC !== null ? `${climate.temperatureC}°C` : '--'}
+            unit=""
+            sensorId="SIM-CLIM"
+            dataSource="SIMULATED"
+            icon={Thermometer}
+            status="safe"
+            badgeText="DEMO"
+            subValue={`Humidity: ${climate.humidityPct ?? '--'}%`}
+          />
+          <StatCard
+            label="Worker Motion"
+            value={workerMovement.fallDetected ? 'FALL' : workerMovement.isMoving ? 'ACTIVE' : 'STILL'}
+            unit=""
+            sensorId="SIM-IMU"
+            dataSource="SIMULATED"
+            icon={Footprints}
+            status={workerMovement.fallDetected ? 'danger' : 'safe'}
+            badgeText={workerMovement.posture}
+            subValue="Simulator mode"
+          />
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
+          {/* CO Sensor MQ-7 (Raw ADC) */}
+          <StatCard
+            label="CO Gas (MQ-7)"
+            value={gas.coRaw !== null ? gas.coRaw : '--'}
+            unit="ADC"
+            sensorId="GPIO34"
+            dataSource={gas.dataSource}
+            icon={Flame}
+            status={
+              !hardware.deviceOnline
+                ? 'neutral'
+                : (gas.coRaw ?? 0) >= 3000
+                ? 'danger'
+                : (gas.coRaw ?? 0) >= 2000 || (gas.coRaw ?? 0) <= 10
+                ? 'warning'
+                : 'safe'
+            }
+            badgeText={
+              !hardware.deviceOnline
+                ? 'OFFLINE'
+                : (gas.coRaw ?? 0) >= 3000
+                ? 'DANGER'
+                : (gas.coRaw ?? 0) >= 2000
+                ? 'CAUTION'
+                : (gas.coRaw ?? 0) <= 10
+                ? 'CHECK'
+                : 'SAFE'
+            }
+            subValue={`${gas.coMv ?? '--'} mV | Raw 0-4095 (Not ppm)`}
+          />
 
-        {/* Hydrogen Sulfide H2S */}
-        <StatCard
-          label="Hydrogen Sulfide (H₂S)"
-          value={gas.h2s}
-          unit="ppm"
-          sensorId="MQ136-H2S-01"
-          dataSource={gas.dataSource}
-          icon={Wind}
-          status={
-            hazard.h2s_status === 'DANGER'
-              ? 'danger'
-              : hazard.h2s_status === 'CAUTION'
-              ? 'warning'
-              : 'safe'
-          }
-          badgeText={hazard.h2s_status}
-          subValue={`Safe <5 | Caution 5-10 | Danger >10 ppm`}
-        />
+          {/* Methane Sensor MQ-4 (Raw ADC) */}
+          <StatCard
+            label="Methane (MQ-4)"
+            value={gas.methaneRaw !== null ? gas.methaneRaw : '--'}
+            unit="ADC"
+            sensorId="GPIO35"
+            dataSource={gas.dataSource}
+            icon={Activity}
+            status={
+              !hardware.deviceOnline
+                ? 'neutral'
+                : (gas.methaneRaw ?? 0) >= 3000
+                ? 'danger'
+                : (gas.methaneRaw ?? 0) >= 2000 || (gas.methaneRaw ?? 0) <= 10
+                ? 'warning'
+                : 'safe'
+            }
+            badgeText={
+              !hardware.deviceOnline
+                ? 'OFFLINE'
+                : (gas.methaneRaw ?? 0) >= 3000
+                ? 'DANGER'
+                : (gas.methaneRaw ?? 0) >= 2000
+                ? 'CAUTION'
+                : (gas.methaneRaw ?? 0) <= 10
+                ? 'CHECK'
+                : 'SAFE'
+            }
+            subValue={`${gas.methaneMv ?? '--'} mV | Raw 0-4095 (Not ppm)`}
+          />
 
-        {/* Methane CH4 */}
-        <StatCard
-          label="Methane (CH₄)"
-          value={`${gas.methaneLelPct}%`}
-          unit="LEL"
-          sensorId="MQ4-CH4-01"
-          dataSource={gas.dataSource}
-          icon={Activity}
-          status={
-            hazard.methane_status === 'DANGER'
-              ? 'danger'
-              : hazard.methane_status === 'CAUTION'
-              ? 'warning'
-              : 'safe'
-          }
-          badgeText={hazard.methane_status}
-          subValue={`${gas.methane} ppm | Safe <10% | Danger >20% LEL`}
-        />
+          {/* Ultrasonic #1 JSN-SR04T */}
+          <StatCard
+            label="Water Sensor #1"
+            value={water.water1Online && water.water1Cm !== null ? water.water1Cm.toFixed(1) : '--'}
+            unit="cm"
+            sensorId="JSN1-16/17"
+            dataSource={water.dataSource}
+            icon={Waves}
+            status={
+              !hardware.deviceOnline || !water.water1Online
+                ? 'warning'
+                : (water.water1Cm ?? 999) < 23
+                ? 'danger'
+                : (water.water1Cm ?? 999) < 35
+                ? 'warning'
+                : 'safe'
+            }
+            badgeText={!hardware.deviceOnline ? 'OFFLINE' : water.water1Online ? 'ONLINE' : 'SENSOR OFF'}
+            subValue={`Clearance | Danger <23 cm`}
+          />
 
-        {/* Oxygen Concentration */}
-        <StatCard
-          label="Oxygen (O₂ Vol)"
-          value={`${gas.oxygen}%`}
-          unit=""
-          sensorId="O2-GALV-01"
-          dataSource={gas.dataSource}
-          icon={Activity}
-          status={
-            hazard.oxygen_status === 'DANGER'
-              ? 'danger'
-              : hazard.oxygen_status === 'CAUTION'
-              ? 'warning'
-              : 'safe'
-          }
-          badgeText={hazard.oxygen_status}
-          subValue={`Safe 19.5-23.5% | Hypoxia <19%`}
-        />
+          {/* Ultrasonic #2 JSN-SR04T */}
+          <StatCard
+            label="Water Sensor #2"
+            value={water.water2Online && water.water2Cm !== null ? water.water2Cm.toFixed(1) : '--'}
+            unit="cm"
+            sensorId="JSN2-4/13"
+            dataSource={water.dataSource}
+            icon={Waves}
+            status={
+              !hardware.deviceOnline || !water.water2Online
+                ? 'warning'
+                : (water.water2Cm ?? 999) < 23
+                ? 'danger'
+                : (water.water2Cm ?? 999) < 35
+                ? 'warning'
+                : 'safe'
+            }
+            badgeText={!hardware.deviceOnline ? 'OFFLINE' : water.water2Online ? 'ONLINE' : 'SENSOR OFF'}
+            subValue={`Clearance | Danger <23 cm`}
+          />
 
-        {/* Water Level Sonar */}
-        <StatCard
-          label="Water Distance (Sonar)"
-          value={water.distanceCm}
-          unit="cm"
-          sensorId="HC-SR04-01"
-          dataSource={water.dataSource}
-          icon={Waves}
-          status={
-            hazard.water_status === 'DANGER'
-              ? 'danger'
-              : hazard.water_status === 'CAUTION'
-              ? 'warning'
-              : 'safe'
-          }
-          badgeText={water.status === 'CRITICAL_FLOOD' ? 'DANGER' : water.status === 'SURGING' ? 'CAUTION' : 'SAFE'}
-          subValue={`Depth: ${water.waterDepthCm}cm | Clear: ${water.distanceCm}cm`}
-        />
+          {/* IMU Fall & Motion */}
+          <StatCard
+            label="IMU & Fall Status"
+            value={
+              !hardware.deviceOnline
+                ? '--'
+                : hardware.fallDetected
+                ? 'FALL'
+                : hardware.mpuOnline
+                ? 'OK'
+                : 'OFFLINE'
+            }
+            unit=""
+            sensorId="MPU-I2C"
+            dataSource={workerMovement.dataSource}
+            icon={Footprints}
+            status={
+              !hardware.deviceOnline
+                ? 'neutral'
+                : hardware.fallDetected
+                ? 'danger'
+                : hardware.mpuOnline
+                ? 'safe'
+                : 'warning'
+            }
+            badgeText={hardware.fallDetected ? 'DANGER' : hardware.mpuOnline ? 'ONLINE' : 'OFFLINE'}
+            subValue={`|a|=${hardware.accelMagnitude?.toFixed(2) ?? '--'} m/s² (${hardware.imuChip || 'IMU'})`}
+          />
 
-        {/* Ambient Climate */}
-        <StatCard
-          label="Sewer Climate"
-          value={`${climate.temperatureC}°C`}
-          unit=""
-          sensorId="DHT22-CLIM-01"
-          dataSource={climate.dataSource}
-          icon={Thermometer}
-          status="safe"
-          badgeText="STABLE"
-          subValue={`Humidity: ${climate.humidityPct}% RH`}
-        />
+          {/* Buzzer & Fan Relay */}
+          <StatCard
+            label="Safety Actuators"
+            value={hardware.deviceOnline ? (hardware.buzzerOn ? 'SIREN ON' : 'QUIET') : '--'}
+            unit=""
+            sensorId="GPIO32/14"
+            dataSource={gas.dataSource}
+            icon={BellRing}
+            status={!hardware.deviceOnline ? 'neutral' : hardware.buzzerOn ? 'danger' : hardware.fanOn ? 'warning' : 'safe'}
+            badgeText={`FAN ${hardware.fanOn ? 'ON' : 'OFF'}`}
+            subValue={`LED: ${hardware.ledState || '--'} | Relay GPIO14`}
+          />
 
-        {/* Worker Motion */}
-        <StatCard
-          label="Worker Motion"
-          value={workerMovement.isMoving ? 'ACTIVE' : `IMMOBILE ${workerMovement.immobileSeconds}s`}
-          unit=""
-          sensorId="MPU6050-IMU"
-          dataSource={workerMovement.dataSource}
-          icon={Footprints}
-          status={
-            workerMovement.fallDetected
-              ? 'danger'
-              : !workerMovement.isMoving && workerMovement.immobileSeconds > 15
-              ? 'warning'
-              : 'safe'
-          }
-          badgeText={workerMovement.fallDetected ? 'FALL DETECTED' : workerMovement.posture}
-          subValue={`Heart: ${workerMovement.heartRateBpm} BPM | 3-Axis`}
-        />
-      </div>
+          {/* Unavailable Sensors Honest Card */}
+          <StatCard
+            label="O₂ / Temp / RH"
+            value="N/A"
+            unit=""
+            sensorId="NO-SENSOR"
+            dataSource={gas.dataSource}
+            icon={Thermometer}
+            status="neutral"
+            badgeText="NOT FITTED"
+            subValue={`No O₂/DHT22 | IMU Die: ${hardware.imuTempC !== null ? `${hardware.imuTempC.toFixed(1)}°C` : '--'}`}
+          />
+        </div>
+      )}
 
       {/* 3. CENTRAL SHAFT VISUALIZER & RFID / FAN DUAL COLUMN */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left 8 Cols: Central Visual Representation with Animated Scanning Rings */}
         <div className="lg:col-span-8">
           <ManholeVisualizer />
         </div>
 
-        {/* Right 4 Cols: RFID Scan, Entry Auth Status & Fan Controls */}
         <div className="lg:col-span-4 space-y-4">
           {/* RFID Scan Information Card */}
           <div className="bg-white rounded-2xl border border-bomb-beige/80 p-5 shadow-sm">
@@ -335,22 +522,28 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
               <div className="flex items-center gap-2">
                 <CreditCard className="w-4 h-4 text-cobalt" />
                 <h4 className="text-xs font-mono uppercase font-bold tracking-wider text-deep-graphite">
-                  Latest RFID Scan
+                  Worker RFID Status
                 </h4>
               </div>
               <div className="flex items-center gap-1.5">
                 <span
                   className={`text-[9px] font-mono px-1.5 py-0.5 rounded uppercase font-semibold ${
-                    lastScan?.source === 'BACKEND'
+                    hardware.rfidOnline
                       ? 'bg-safe-green/15 text-safe-green border border-safe-green/30'
                       : 'bg-amber-500/15 text-amber-700 border border-amber-500/30'
                   }`}
                 >
-                  {lastScan?.source === 'BACKEND' ? 'BACKEND VERIFIED' : 'SIMULATED'}
+                  {hardware.rfidOnline ? 'MFRC522 ONLINE' : 'MFRC522'}
                 </span>
-                <span className="text-[10px] font-mono text-deep-graphite/50">RC522 PROX</span>
               </div>
             </div>
+
+            {hardware.workerPresent && hardware.workerUid && hardware.workerUid !== 'NONE' && (
+              <div className="mb-3 p-2.5 rounded-xl bg-cobalt/10 border border-cobalt/30 text-xs font-mono">
+                <div className="text-[10px] text-cobalt font-bold uppercase">ESP32 Active Worker Tag</div>
+                <div className="font-bold text-deep-graphite mt-0.5">UID: {hardware.workerUid}</div>
+              </div>
+            )}
 
             {lastScan ? (
               <div className="space-y-3">
@@ -362,29 +555,21 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
                         : 'bg-emergency-red/15 text-emergency-red border border-emergency-red/30'
                     }`}
                   >
-                    {lastScan.success ? (
-                      <CheckCircle2 className="w-5 h-5" />
-                    ) : (
-                      <XCircle className="w-5 h-5" />
-                    )}
+                    {lastScan.success ? <CheckCircle2 className="w-5 h-5" /> : <XCircle className="w-5 h-5" />}
                   </div>
                   <div>
                     <h5 className="font-bold text-sm text-deep-graphite">
                       {lastScan.worker ? lastScan.worker.name : 'Unknown Card'}
                     </h5>
                     <p className="text-[11px] font-mono text-deep-graphite/60">
-                      UID: {lastScan.worker ? lastScan.worker.rfidUid : 'UNREGISTERED'}
+                      UID: {lastScan.scannedUid}
                     </p>
                   </div>
                 </div>
 
                 <div className="bg-warm-ivory p-3 rounded-xl border border-bomb-beige/50 text-xs font-mono">
-                  <div className="text-[10px] text-deep-graphite/50 mb-0.5">AUTH DECISION:</div>
-                  <div
-                    className={
-                      lastScan.success ? 'text-safe-green font-semibold' : 'text-emergency-red font-semibold'
-                    }
-                  >
+                  <div className="text-[10px] text-deep-graphite/50 mb-0.5">SCAN RESULT:</div>
+                  <div className={lastScan.success ? 'text-safe-green font-semibold' : 'text-emergency-red font-semibold'}>
                     {lastScan.message}
                   </div>
                   <div className="text-[10px] text-deep-graphite/50 mt-1 flex items-center gap-1">
@@ -392,20 +577,10 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
                     <span>Scanned at {lastScan.timestamp}</span>
                   </div>
                 </div>
-
-                {lastScan.worker && (
-                  <div className="text-[11px] font-mono text-deep-graphite/70 flex flex-wrap gap-1">
-                    {lastScan.worker.certifications.map((c, i) => (
-                      <span key={i} className="px-2 py-0.5 rounded bg-bomb-beige/30 border border-bomb-beige text-deep-graphite">
-                        {c}
-                      </span>
-                    ))}
-                  </div>
-                )}
               </div>
             ) : (
               <div className="py-6 text-center text-xs font-mono text-deep-graphite/50">
-                Awaiting RFID Badge Tap...
+                Awaiting physical RFID badge scan on MFRC522...
               </div>
             )}
           </div>
@@ -416,14 +591,14 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
               <div className="flex items-center gap-2">
                 <KeyRound className="w-4 h-4 text-cobalt" />
                 <h4 className="text-xs font-mono uppercase font-bold tracking-wider text-deep-graphite">
-                  Entry Authorization
+                  Safety Interlock Summary
                 </h4>
               </div>
               <Badge
                 variant={
                   entryAuth.status === 'AUTHORIZED'
                     ? 'safe'
-                    : entryAuth.status === 'DENIED' || entryAuth.status === 'EMERGENCY_LOCKDOWN'
+                    : entryAuth.status === 'DENIED' || entryAuth.status === 'EMERGENCY_LOCKDOWN' || entryAuth.status === 'LOCKED'
                     ? 'danger'
                     : 'warning'
                 }
@@ -435,85 +610,71 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
 
             <div className="space-y-2 text-xs font-mono">
               <div className="flex items-center justify-between py-1 border-b border-bomb-beige/30">
-                <span className="text-deep-graphite/70">Atmosphere Hazard</span>
-                <span className={hazard.overall_status === 'SAFE' ? 'text-safe-green font-bold' : 'text-emergency-red font-bold'}>
-                  {hazard.overall_status}
+                <span className="text-deep-graphite/70">Device Link</span>
+                <span className={backendState.deviceOnline ? 'text-safe-green font-bold' : 'text-emergency-red font-bold'}>
+                  {backendState.deviceOnline ? 'DEVICE ONLINE' : 'DEVICE OFFLINE'}
                 </span>
               </div>
               <div className="flex items-center justify-between py-1 border-b border-bomb-beige/30">
-                <span className="text-deep-graphite/70">Water Clearance Sonar</span>
-                <span className={water.distanceCm >= 120 ? 'text-safe-green' : 'text-emergency-red'}>
-                  {water.distanceCm >= 120 ? 'CLEAR (>120cm)' : 'SURGE RISK'}
+                <span className="text-deep-graphite/70">Water Clearance</span>
+                <span className={water.distanceCm !== null && water.distanceCm >= 35 ? 'text-safe-green' : 'text-amber-700'}>
+                  {water.distanceCm !== null ? `${water.distanceCm} cm` : 'OFFLINE'}
                 </span>
               </div>
               <div className="flex items-center justify-between py-1 border-b border-bomb-beige/30">
-                <span className="text-deep-graphite/70">Ventilation Duct Purge</span>
-                <span className={fan.speed > 0 || entryAuth.preChecks.ventilationPurged ? 'text-safe-green' : 'text-amber-600'}>
-                  {fan.speed > 0 ? `VENTING (SPD ${fan.speed})` : 'STANDBY'}
+                <span className="text-deep-graphite/70">Buzzer (GPIO 32)</span>
+                <span className={hardware.buzzerOn ? 'text-emergency-red font-bold' : 'text-safe-green'}>
+                  {hardware.buzzerOn ? 'ACTIVE (ALARM)' : 'OFF'}
                 </span>
               </div>
               <div className="flex items-center justify-between py-1">
-                <span className="text-deep-graphite/70">Manhole Cover Lock</span>
-                <span className={entryAuth.coverSolenoidLocked ? 'text-emergency-red font-bold' : 'text-safe-green font-bold'}>
-                  {entryAuth.coverSolenoidLocked ? 'LOCKED (12V SOLENOID)' : 'UNLOCKED (ENTRY OPEN)'}
+                <span className="text-deep-graphite/70">Exhaust Fan (GPIO 14)</span>
+                <span className={fan.exhaustActive ? 'text-cobalt font-bold' : 'text-deep-graphite/70'}>
+                  {fan.exhaustActive ? 'ON (RUNNING)' : 'OFF'}
                 </span>
               </div>
             </div>
 
-            {/* Entry Authorization Safety Rule Note */}
-            <div className={`mt-3 p-2.5 rounded-xl text-[11px] font-mono border ${
-              gas.dataSource === 'SIMULATED'
-                ? 'bg-amber-50 border-amber-300 text-amber-900'
-                : entryAuth.status === 'AUTHORIZED'
-                ? 'bg-safe-green/10 border-safe-green/30 text-safe-green'
-                : 'bg-warm-ivory border-bomb-beige/60 text-deep-graphite/70'
-            }`}>
-              <div className="font-semibold text-[10px] uppercase mb-0.5">Authorization Notice:</div>
+            <div className="mt-3 p-2.5 rounded-xl text-[11px] font-mono border bg-warm-ivory border-bomb-beige/60 text-deep-graphite/80">
               {entryAuth.safetyNotice}
             </div>
           </div>
 
-          {/* Fan & Ventilation Quick Card (Hardware vs Software Distinction) */}
+          {/* Fan & Ventilation Quick Card */}
           <div className="bg-white rounded-2xl border border-bomb-beige/80 p-5 shadow-sm">
             <div className="flex items-center justify-between mb-3 border-b border-bomb-beige/40 pb-2.5">
               <div className="flex items-center gap-2">
-                <Fan className={`w-4 h-4 text-cobalt ${fan.speed > 0 ? 'animate-spin' : ''}`} />
+                <Fan className={`w-4 h-4 text-cobalt ${fan.exhaustActive ? 'animate-spin' : ''}`} />
                 <h4 className="text-xs font-mono uppercase font-bold tracking-wider text-deep-graphite">
-                  Ventilation Blower
+                  12V Exhaust Fan Relay
                 </h4>
               </div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cobalt/10 text-cobalt font-bold">
-                  {fan.mode}
-                </span>
-                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-800 border border-amber-500/30 font-semibold">
-                  SOFTWARE RELAY
-                </span>
-              </div>
+              <span
+                className={`text-[9px] font-mono px-1.5 py-0.5 rounded border font-semibold ${
+                  fan.isPhysical
+                    ? 'bg-safe-green/15 text-safe-green border-safe-green/30'
+                    : 'bg-amber-500/15 text-amber-800 border-amber-500/30'
+                }`}
+              >
+                {fan.isPhysical ? 'PHYSICAL HARDWARE' : 'OFFLINE / SOFTWARE'}
+              </span>
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-xs font-mono">
               <div className="bg-warm-ivory p-2.5 rounded-xl border border-bomb-beige/50">
-                <div className="text-[10px] text-deep-graphite/50">RELAY SPEED</div>
-                <div className="text-lg font-bold text-deep-graphite">
-                  SPEED {fan.speed}
-                  <span className="text-xs font-normal text-deep-graphite/60"> / 3</span>
+                <div className="text-[10px] text-deep-graphite/50">RELAY STATE</div>
+                <div className={`text-lg font-bold ${fan.exhaustActive ? 'text-safe-green' : 'text-deep-graphite'}`}>
+                  {fan.exhaustActive ? 'ON' : 'OFF'}
                 </div>
               </div>
               <div className="bg-warm-ivory p-2.5 rounded-xl border border-bomb-beige/50">
-                <div className="text-[10px] text-deep-graphite/50">AIRFLOW CFM</div>
-                <div className="text-lg font-bold text-cobalt">{fan.airflowCfm} CFM</div>
+                <div className="text-[10px] text-deep-graphite/50">LED INDICATOR</div>
+                <div className="text-lg font-bold text-cobalt">{hardware.ledState || '--'}</div>
               </div>
             </div>
 
-            <div className="mt-3 flex items-center justify-between text-[11px] font-mono text-deep-graphite/70">
-              <span>RPM: {fan.rpm}</span>
-              <span>Power: {fan.powerWatts}W</span>
-            </div>
-
-            {/* Hardware Separation Notice */}
             <div className="mt-2.5 p-2 rounded-lg bg-warm-ivory border border-bomb-beige/60 text-[10px] font-mono text-deep-graphite/70">
-              <span className="font-semibold text-deep-graphite">Status:</span> {fan.hardwareNote}
+              {fan.hardwareNote}
             </div>
           </div>
         </div>
@@ -521,69 +682,101 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
 
       {/* 4. REAL-TIME MINI TRENDS & EMERGENCY ALERTS HISTORY */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left 7 Cols: Real-time Multi-Gas Telemetry Spark AreaChart */}
         <div className="lg:col-span-7 bg-white rounded-2xl border border-bomb-beige/80 p-5 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
               <h3 className="text-sm font-bold editorial-header uppercase tracking-wider text-deep-graphite flex items-center gap-2">
                 <TrendingUp className="w-4 h-4 text-cobalt" />
-                <span>Atmospheric Telemetry Pulse (CO vs Methane vs H₂S)</span>
+                <span>
+                  {dataMode === 'SIMULATOR'
+                    ? 'Simulated Gas Telemetry (PPM)'
+                    : 'Live Hardware Gas ADC & Water Trend'}
+                </span>
               </h3>
               <p className="text-xs font-mono text-deep-graphite/50">
-                Continuously streamed historical buffer from backend telemetry
+                {dataMode === 'SIMULATOR'
+                  ? 'Demonstration simulator trend buffer'
+                  : 'Filtered hardware-only stream from /api/sensors/history?source=hardware'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
-              <span className="flex items-center gap-1.5 text-cobalt">
-                <span className="w-2.5 h-2.5 rounded-full bg-cobalt" /> CO (ppm)
-              </span>
-              <span className="flex items-center gap-1.5 text-emergency-red">
-                <span className="w-2.5 h-2.5 rounded-full bg-emergency-red" /> CH₄ (ppm)
-              </span>
-              <span className="flex items-center gap-1.5 text-amber-600">
-                <span className="w-2.5 h-2.5 rounded-full bg-amber-600" /> H₂S (ppm)
-              </span>
+              {dataMode === 'SIMULATOR' ? (
+                <>
+                  <span className="flex items-center gap-1.5 text-cobalt">
+                    <span className="w-2.5 h-2.5 rounded-full bg-cobalt" /> CO (ppm)
+                  </span>
+                  <span className="flex items-center gap-1.5 text-emergency-red">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emergency-red" /> CH₄ (ppm)
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="flex items-center gap-1.5 text-cobalt">
+                    <span className="w-2.5 h-2.5 rounded-full bg-cobalt" /> MQ-7 CO (ADC)
+                  </span>
+                  <span className="flex items-center gap-1.5 text-emergency-red">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emergency-red" /> MQ-4 CH₄ (ADC)
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
           <div className="h-48 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={history} margin={{ top: 5, right: 10, left: -20, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="coGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#2346C7" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#2346C7" stopOpacity={0.0} />
-                  </linearGradient>
-                  <linearGradient id="ch4Grad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#D64545" stopOpacity={0.3} />
-                    <stop offset="95%" stopColor="#D64545" stopOpacity={0.0} />
-                  </linearGradient>
-                  <linearGradient id="h2sGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#D97706" stopOpacity={0.3} />
-                    <stop offset="95%" stopColor="#D97706" stopOpacity={0.0} />
-                  </linearGradient>
-                </defs>
-                <XAxis dataKey="time" stroke="#252A35" opacity={0.4} tick={{ fontSize: 10, fontFamily: 'monospace' }} />
-                <YAxis stroke="#252A35" opacity={0.4} tick={{ fontSize: 10, fontFamily: 'monospace' }} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#252A35',
-                    color: '#F5F0E6',
-                    borderRadius: '8px',
-                    border: '1px solid #E8D5B5',
-                    fontSize: '11px',
-                    fontFamily: 'monospace',
-                  }}
-                />
-                <Area type="monotone" dataKey="co" stroke="#2346C7" strokeWidth={2} fillOpacity={1} fill="url(#coGrad)" />
-                <Area type="monotone" dataKey="methane" stroke="#D64545" strokeWidth={1.5} fillOpacity={1} fill="url(#ch4Grad)" />
-                <Area type="monotone" dataKey="h2s" stroke="#D97706" strokeWidth={1.5} fillOpacity={1} fill="url(#h2sGrad)" />
-              </AreaChart>
-            </ResponsiveContainer>
+            {history.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-xs font-mono text-deep-graphite/50 bg-warm-ivory/40 rounded-xl border border-bomb-beige/40">
+                No hardware telemetry samples recorded yet. Connect ESP32 to stream live readings.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={history} margin={{ top: 5, right: 10, left: -10, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="coGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#2346C7" stopOpacity={0.4} />
+                      <stop offset="95%" stopColor="#2346C7" stopOpacity={0.0} />
+                    </linearGradient>
+                    <linearGradient id="ch4Grad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#D64545" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="#D64545" stopOpacity={0.0} />
+                    </linearGradient>
+                  </defs>
+                  <XAxis dataKey="time" stroke="#252A35" opacity={0.4} tick={{ fontSize: 10, fontFamily: 'monospace' }} />
+                  <YAxis stroke="#252A35" opacity={0.4} tick={{ fontSize: 10, fontFamily: 'monospace' }} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#252A35',
+                      color: '#F5F0E6',
+                      borderRadius: '8px',
+                      border: '1px solid #E8D5B5',
+                      fontSize: '11px',
+                      fontFamily: 'monospace',
+                    }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey={dataMode === 'SIMULATOR' ? 'co' : 'coRaw'}
+                    name={dataMode === 'SIMULATOR' ? 'CO (ppm)' : 'CO Raw ADC'}
+                    stroke="#2346C7"
+                    strokeWidth={2}
+                    fillOpacity={1}
+                    fill="url(#coGrad)"
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey={dataMode === 'SIMULATOR' ? 'methane' : 'methaneRaw'}
+                    name={dataMode === 'SIMULATOR' ? 'CH4 (ppm)' : 'Methane Raw ADC'}
+                    stroke="#D64545"
+                    strokeWidth={1.5}
+                    fillOpacity={1}
+                    fill="url(#ch4Grad)"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
 
-        {/* Right 5 Cols: Emergency Alert History */}
+        {/* Emergency Alert History */}
         <div className="lg:col-span-5 bg-white rounded-2xl border border-bomb-beige/80 p-5 shadow-sm flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3 border-b border-bomb-beige/40 pb-2.5">
@@ -616,20 +809,18 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
                         : 'bg-warm-ivory border-bomb-beige/60 text-deep-graphite'
                     }`}
                   >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="font-bold flex items-center gap-1.5">
+                    <div className="flex items-center justify-between mb-1 gap-2">
+                      <span className="font-bold flex items-center gap-1.5 truncate">
                         <span
-                          className={`w-2 h-2 rounded-full ${
+                          className={`w-2 h-2 rounded-full shrink-0 ${
                             alert.severity === 'CRITICAL' ? 'bg-emergency-red' : 'bg-amber-500'
                           }`}
                         />
                         {alert.title}
                       </span>
-                      <span className="text-[10px] text-deep-graphite/50">{alert.timestamp}</span>
+                      <span className="text-[10px] text-deep-graphite/50 shrink-0">{alert.timestamp}</span>
                     </div>
-                    <p className="text-[11px] text-deep-graphite/70 line-clamp-2">
-                      {alert.message}
-                    </p>
+                    <p className="text-[11px] text-deep-graphite/70 line-clamp-2">{alert.message}</p>
                   </div>
                 ))
               )}
@@ -637,8 +828,8 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
           </div>
 
           <div className="pt-3 border-t border-bomb-beige/40 mt-3 flex items-center justify-between text-xs font-mono text-deep-graphite/60">
-            <span>Audio Siren: Enabled</span>
-            <span className="text-safe-green font-bold">Auto-Purge Interlock Ready</span>
+            <span>Local ESP32 Safety: Independent</span>
+            <span className="text-safe-green font-bold">Auto-Sync Ready</span>
           </div>
         </div>
       </div>

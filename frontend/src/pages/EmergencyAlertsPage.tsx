@@ -282,12 +282,18 @@ export const EmergencyAlertsPage: React.FC = () => {
                       </span>
                       <span
                         className={`text-[9px] font-mono px-1.5 py-0.5 rounded font-bold ${
-                          alert.origin === 'BACKEND'
+                          alert.origin === 'HARDWARE'
+                            ? 'bg-cobalt/15 text-cobalt border border-cobalt/30'
+                            : alert.origin === 'BACKEND'
                             ? 'bg-safe-green/15 text-safe-green border border-safe-green/30'
                             : 'bg-amber-500/15 text-amber-700 border border-amber-500/30'
                         }`}
                       >
-                        {alert.origin === 'BACKEND' ? 'API STORED' : 'SIMULATED'}
+                        {alert.origin === 'HARDWARE'
+                          ? 'ESP32 HARDWARE'
+                          : alert.origin === 'BACKEND'
+                          ? 'API STORED'
+                          : 'SIMULATED'}
                       </span>
                       <Badge
                         variant={alert.severity === 'CRITICAL' ? 'danger' : 'warning'}

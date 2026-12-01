@@ -10,6 +10,7 @@ import {
   Clock,
   Server,
   RefreshCw,
+  Cpu,
 } from 'lucide-react';
 import { useSewer } from '../../context/SewerContext';
 import type { PageId } from './Sidebar';
@@ -22,18 +23,18 @@ interface HeaderProps {
 const PAGE_TITLES: Record<PageId, { title: string; subtitle: string }> = {
   dashboard: {
     title: 'Command Center & Telemetry',
-    subtitle: 'Unified real-time safety envelope, multi-gas analysis, and entry clearance',
+    subtitle: 'Unified real-time safety envelope, multi-sensor analysis, and entry clearance',
   },
   'live-monitoring': {
     title: 'Live Sensor Monitoring',
-    subtitle: 'High-frequency telemetry stream from MQ-7, MQ-4, and Ultrasonic transducers',
+    subtitle: 'High-frequency telemetry stream from MQ-7, MQ-4, and Dual JSN-SR04T transducers',
   },
   'rfid-management': {
     title: 'Worker RFID Management',
-    subtitle: 'Personnel security badges, confined space certifications, and access logging',
+    subtitle: 'Personnel security badges, MFRC522 scans, and access logging',
   },
   'entry-authorization': {
-    title: 'Entry Authorization & Solenoid Control',
+    title: 'Entry Authorization & Interlock',
     subtitle: 'Multi-point safety interlock protocol for manhole cover access',
   },
   'emergency-alerts': {
@@ -42,11 +43,11 @@ const PAGE_TITLES: Record<PageId, { title: string; subtitle: string }> = {
   },
   'worker-movement': {
     title: 'Worker Movement & Fall Detection',
-    subtitle: 'MPU6050 3-axis accelerometer, posture tracking, and immobility timers',
+    subtitle: 'MPU6050 6-DOF IMU motion tracking and post-impact fall detection',
   },
   ventilation: {
     title: 'Ventilation & Airflow Management',
-    subtitle: 'Automated duct purge systems, blower fan RPM, and CFM gas displacement',
+    subtitle: '12V DC exhaust fan relay status and gas purge control',
   },
   'sensor-history': {
     title: 'Sensor History & Analytics',
@@ -54,7 +55,7 @@ const PAGE_TITLES: Record<PageId, { title: string; subtitle: string }> = {
   },
   settings: {
     title: 'System Settings & Calibration',
-    subtitle: 'Hardware communication baud rates, safety thresholds, and audio triggers',
+    subtitle: 'Hardware thresholds, backend telemetry URL, and acoustic alarm toggles',
   },
 };
 
@@ -65,6 +66,7 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onToggleSidebar }) 
     updateSettings,
     triggerEmergencyAlert,
     backendState,
+    dataMode,
     syncWithBackend,
   } = useSewer();
 
@@ -92,7 +94,6 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onToggleSidebar }) 
   return (
     <header className="sticky top-0 z-30 bg-warm-ivory border-b border-bomb-beige/60 px-6 py-4 shadow-sm backdrop-blur-sm">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        {/* Left: Hamburger + Page Heading */}
         <div className="flex items-center gap-3">
           <button
             onClick={onToggleSidebar}
@@ -102,22 +103,51 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onToggleSidebar }) 
           </button>
 
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-2xl font-bold editorial-header tracking-tight text-deep-graphite">
                 {meta.title}
               </h2>
-              <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-cobalt/10 text-cobalt border border-cobalt/20">
-                <Radio className="w-3 h-3 text-cobalt animate-pulse" /> LIVE TELEMETRY
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono border font-bold ${
+                  dataMode === 'SIMULATOR'
+                    ? 'bg-amber-500/15 text-amber-800 border-amber-500/40'
+                    : dataMode === 'HARDWARE_LIVE'
+                    ? 'bg-safe-green/15 text-safe-green border-safe-green/40'
+                    : 'bg-emergency-red/10 text-emergency-red border-emergency-red/30'
+                }`}
+              >
+                <Radio className={`w-3 h-3 ${dataMode === 'HARDWARE_LIVE' ? 'animate-pulse' : ''}`} />
+                {dataMode === 'SIMULATOR'
+                  ? 'SIMULATOR DATA'
+                  : dataMode === 'HARDWARE_LIVE'
+                  ? 'LIVE HARDWARE DATA'
+                  : 'HARDWARE OFFLINE'}
               </span>
             </div>
-            <p className="text-xs font-mono text-deep-graphite/60 mt-0.5">
-              {meta.subtitle}
-            </p>
+            <p className="text-xs font-mono text-deep-graphite/60 mt-0.5">{meta.subtitle}</p>
           </div>
         </div>
 
-        {/* Right: Quick actions & Time */}
-        <div className="flex items-center gap-3 self-end md:self-center">
+        <div className="flex flex-wrap items-center gap-2.5 self-end md:self-center">
+          {/* ESP32 Device Status Pill */}
+          <div
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-mono transition-all ${
+              backendState.deviceOnline
+                ? 'bg-safe-green/10 border-safe-green/40 text-safe-green'
+                : 'bg-emergency-red/10 border-emergency-red/40 text-emergency-red'
+            }`}
+            title={
+              backendState.deviceLastSeenAt
+                ? `Last ESP32 reading: ${new Date(backendState.deviceLastSeenAt).toLocaleString()}`
+                : 'No ESP32 heartbeat received yet'
+            }
+          >
+            <Cpu className="w-3.5 h-3.5" />
+            <span className="font-bold">
+              {backendState.deviceOnline ? 'DEVICE ONLINE' : 'DEVICE OFFLINE'}
+            </span>
+          </div>
+
           {/* Backend Connection Status Pill */}
           <div
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-mono transition-all ${
@@ -133,7 +163,7 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onToggleSidebar }) 
           >
             <Server className="w-3.5 h-3.5" />
             <span className="font-bold">
-              {backendState.connected ? 'API 8001: ONLINE' : 'API: OFFLINE'}
+              {backendState.connected ? 'API: ONLINE' : 'API: OFFLINE'}
             </span>
             <button
               onClick={() => syncWithBackend()}
@@ -145,24 +175,24 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onToggleSidebar }) 
           </div>
 
           {/* Solenoid Lock Status Badge */}
-          <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-bomb-beige bg-white text-xs font-mono">
+          <div className="hidden xl:flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-bomb-beige bg-white text-xs font-mono">
             {entryAuth.coverSolenoidLocked ? (
               <>
                 <Lock className="w-3.5 h-3.5 text-emergency-red" />
-                <span className="text-deep-graphite font-semibold">SOLENOID SEALED</span>
+                <span className="text-deep-graphite font-semibold">LOCKED</span>
               </>
             ) : (
               <>
                 <Unlock className="w-3.5 h-3.5 text-safe-green" />
-                <span className="text-deep-graphite font-semibold">SOLENOID OPEN</span>
+                <span className="text-deep-graphite font-semibold">OPEN</span>
               </>
             )}
           </div>
 
           {/* Clock Display */}
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-bomb-beige bg-white font-mono text-xs text-deep-graphite shadow-sm">
+          <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-bomb-beige bg-white font-mono text-xs text-deep-graphite shadow-sm">
             <Clock className="w-3.5 h-3.5 text-cobalt" />
-            <span className="font-bold tracking-wider">{time || '12:00:00'} UTC</span>
+            <span className="font-bold tracking-wider">{time || '12:00:00'}</span>
           </div>
 
           {/* Audio Alarm Mute Toggle */}

@@ -11,7 +11,7 @@ interface StatCardProps {
   badgeText?: string;
   status?: 'safe' | 'warning' | 'danger' | 'cobalt' | 'neutral';
   sensorId?: string;
-  dataSource?: 'BACKEND_LIVE' | 'SIMULATED' | 'AWAITING_ESP32_IMU' | string;
+  dataSource?: 'HARDWARE_LIVE' | 'HARDWARE_OFFLINE' | 'BACKEND_LIVE' | 'SIMULATED' | 'AWAITING_ESP32_IMU' | string;
   trend?: 'up' | 'down' | 'steady';
   className?: string;
 }
@@ -52,27 +52,45 @@ export const StatCard: React.FC<StatCardProps> = ({
     neutral: 'bg-muted-sand/20 text-deep-graphite',
   };
 
+  const getSourceTag = () => {
+    if (dataSource === 'HARDWARE_LIVE' || dataSource === 'BACKEND_LIVE') {
+      return {
+        label: 'LIVE HARDWARE',
+        cls: 'bg-safe-green/15 text-safe-green border border-safe-green/30',
+        dotCls: 'bg-safe-green',
+      };
+    }
+    if (dataSource === 'HARDWARE_OFFLINE') {
+      return {
+        label: 'OFFLINE',
+        cls: 'bg-emergency-red/10 text-emergency-red border border-emergency-red/30',
+        dotCls: 'bg-emergency-red',
+      };
+    }
+    if (dataSource === 'AWAITING_ESP32_IMU') {
+      return {
+        label: 'ESP32 IMU',
+        cls: 'bg-cobalt/10 text-cobalt border border-cobalt/20',
+        dotCls: 'bg-cobalt',
+      };
+    }
+    return {
+      label: 'SIMULATOR DATA',
+      cls: 'bg-amber-500/15 text-amber-700 border border-amber-500/30',
+      dotCls: 'bg-amber-500',
+    };
+  };
+
+  const srcTag = getSourceTag();
+
   return (
     <div
       className={`relative bg-white rounded-xl border border-bomb-beige/60 p-5 shadow-sm hover:shadow-md transition-all duration-200 overflow-hidden ${statusBorder[status]} ${className}`}
     >
-      {/* Sensor watermark / ID & Data Source */}
       <div className="absolute top-2.5 right-3 flex items-center gap-1.5">
         {dataSource && (
-          <span
-            className={`text-[9px] font-mono tracking-wider px-1.5 py-0.5 rounded uppercase font-semibold ${
-              dataSource === 'BACKEND_LIVE'
-                ? 'bg-safe-green/15 text-safe-green border border-safe-green/30'
-                : dataSource === 'AWAITING_ESP32_IMU'
-                ? 'bg-cobalt/10 text-cobalt border border-cobalt/20'
-                : 'bg-amber-500/15 text-amber-700 border border-amber-500/30'
-            }`}
-          >
-            {dataSource === 'BACKEND_LIVE'
-              ? 'LIVE BACKEND'
-              : dataSource === 'AWAITING_ESP32_IMU'
-              ? 'ESP32 IMU'
-              : 'SIMULATED'}
+          <span className={`text-[9px] font-mono tracking-wider px-1.5 py-0.5 rounded uppercase font-semibold ${srcTag.cls}`}>
+            {srcTag.label}
           </span>
         )}
         {sensorId && (
@@ -82,7 +100,7 @@ export const StatCard: React.FC<StatCardProps> = ({
         )}
       </div>
 
-      <div className="flex items-center justify-between mb-3">
+      <div className="flex items-center justify-between mb-3 pt-2">
         <div className="flex items-center gap-2.5">
           <div className={`p-2 rounded-lg ${iconBg[status]}`}>
             <Icon className="w-5 h-5" />
@@ -112,11 +130,7 @@ export const StatCard: React.FC<StatCardProps> = ({
       {subValue && (
         <p className="mt-2 text-xs text-deep-graphite/70 flex items-center justify-between border-t border-bomb-beige/40 pt-2 font-mono">
           <span>{subValue}</span>
-          <span
-            className={`inline-block w-2 h-2 rounded-full ${
-              dataSource === 'BACKEND_LIVE' ? 'bg-safe-green' : 'bg-amber-500'
-            } animate-ping-slow`}
-          />
+          <span className={`inline-block w-2 h-2 rounded-full ${srcTag.dotCls} ${dataSource === 'HARDWARE_LIVE' ? 'animate-ping-slow' : ''}`} />
         </p>
       )}
     </div>

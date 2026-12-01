@@ -13,7 +13,7 @@ import { useSewer } from '../context/SewerContext';
 import { Badge } from '../components/common/Badge';
 
 export const SettingsPage: React.FC = () => {
-  const { settings, updateSettings, resetAllSimulations, backendState, syncWithBackend } = useSewer();
+  const { settings, updateSettings, resetAllSimulations, backendState, hardware, syncWithBackend } = useSewer();
 
   const [formData, setFormData] = useState(settings);
   const [savedSuccess, setSavedSuccess] = useState(false);
@@ -231,12 +231,20 @@ export const SettingsPage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block text-deep-graphite/70 mb-1 font-semibold">ESP32 Status</label>
+                  <label className="block text-deep-graphite/70 mb-1 font-semibold">ESP32 Device Status</label>
                   <input
                     type="text"
                     readOnly
-                    value={formData.esp32Status}
-                    className="w-full px-3 py-2 rounded-xl border border-bomb-beige bg-safe-green/10 text-safe-green font-bold"
+                    value={
+                      backendState.deviceOnline
+                        ? `DEVICE ONLINE (${hardware.wifiRssi ?? '--'} dBm)`
+                        : 'DEVICE OFFLINE'
+                    }
+                    className={`w-full px-3 py-2 rounded-xl border border-bomb-beige font-bold ${
+                      backendState.deviceOnline
+                        ? 'bg-safe-green/10 text-safe-green'
+                        : 'bg-emergency-red/10 text-emergency-red'
+                    }`}
                   />
                 </div>
               </div>

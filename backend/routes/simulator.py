@@ -78,7 +78,7 @@ _SIMULATOR_STATE = {
 def assess_hazard(reading: SensorReading | SensorReadingOut) -> HazardAssessment:
     """Evaluate readings against documented thresholds to classify hazard level."""
     h2s = reading.h2s_level if reading.h2s_level is not None else 0.0
-    co = reading.co_level if reading.co_level is not None else reading.gas_level
+    co = reading.co_level if reading.co_level is not None else (reading.gas_level if reading.gas_level is not None else 0.0)
     methane = reading.methane_level if reading.methane_level is not None else 0.0
     oxygen = reading.oxygen_level if reading.oxygen_level is not None else 20.9
     water = reading.water_level
@@ -129,7 +129,9 @@ def assess_hazard(reading: SensorReading | SensorReadingOut) -> HazardAssessment
         oxygen_status = "SAFE"
 
     # Water assessment
-    if water > HAZARD_THRESHOLDS["water_level"]["caution_max"]:
+    if water is None:
+        water_status = "SAFE"
+    elif water > HAZARD_THRESHOLDS["water_level"]["caution_max"]:
         water_status = "DANGER"
         messages.append(f"CRITICAL: Water depth at {water:.1f} cm indicates sewer flood surge.")
     elif water >= HAZARD_THRESHOLDS["water_level"]["safe_max"]:
@@ -202,7 +204,11 @@ def generate_demo_values(scenario: str) -> dict:
 
 @router.get("/status", response_model=SimulatorState, summary="Get simulation state and current hazard assessment")
 def get_simulator_status(db: Session = Depends(get_db)):
-    latest = db.scalar(select(SensorReading).order_by(SensorReading.recorded_at.desc(), SensorReading.id.desc()))
+    latest = db.scalar(
+        select(SensorReading)
+        .where(SensorReading.data_source.in_(["simulator", "legacy"]))
+        .order_by(SensorReading.recorded_at.desc(), SensorReading.id.desc())
+    )
     hazard = assess_hazard(latest) if latest else None
     return SimulatorState(
         is_running=_SIMULATOR_STATE["is_running"],
@@ -235,7 +241,11 @@ def toggle_simulator(
         _SIMULATOR_STATE["current_scenario"] = scenario
 
     _SIMULATOR_STATE["is_running"] = target_start
-    latest = db.scalar(select(SensorReading).order_by(SensorReading.recorded_at.desc(), SensorReading.id.desc()))
+    latest = db.scalar(
+        select(SensorReading)
+        .where(SensorReading.data_source.in_(["simulator", "legacy"]))
+        .order_by(SensorReading.recorded_at.desc(), SensorReading.id.desc())
+    )
     hazard = assess_hazard(latest) if latest else None
     return SimulatorState(
         is_running=_SIMULATOR_STATE["is_running"],
@@ -250,6 +260,7 @@ def toggle_simulator(
 def generate_reading(payload: SimulationGenerateRequest, db: Session = Depends(get_db)):
     """Generate a realistic demonstration reading, persist to DB, and trigger deduplicated alerts/fan sync."""
     values = generate_demo_values(payload.scenario)
+    values["data_source"] = "simulator"
     reading = SensorReading(**values)
     db.add(reading)
     db.commit()
@@ -270,7 +281,7 @@ def generate_reading(payload: SimulationGenerateRequest, db: Session = Depends(g
             severity = "critical" if hazard.overall_status == "DANGER" else "warning"
             alert_type = f"demo_hazard_{hazard.overall_status.lower()}"
             msg = f"[DEMO HAZARD: {hazard.overall_status}] " + "; ".join(hazard.summary_messages[:2])
-            db.add(Alert(alert_type=alert_type, message=msg, severity=severity))
+            db.add(Alert(alert_type=alert_type, message=msg, severity=severity, source="simulator"))
             db.commit()
             _SIMULATOR_STATE["last_alert_status"] = hazard.overall_status
         elif hazard.overall_status == "SAFE":

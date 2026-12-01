@@ -20,7 +20,7 @@ import {
 } from 'recharts';
 
 export const SensorHistoryPage: React.FC = () => {
-  const { history, alerts } = useSewer();
+  const { history, alerts, dataMode } = useSewer();
   const [timeRange, setTimeRange] = useState<'1H' | '6H' | '24H' | '7D'>('1H');
 
   const downloadJson = () => {
@@ -32,8 +32,18 @@ export const SensorHistoryPage: React.FC = () => {
   };
 
   const downloadCsv = () => {
-    const headers = ['Time', 'CO_ppm', 'H2S_ppm', 'Methane_ppm', 'Oxygen_pct', 'WaterDistance_cm', 'FanSpeed', 'WorkerActive'];
-    const rows = history.map((d) => [d.time, d.co, d.h2s ?? 0, d.methane, d.oxygen ?? 20.9, d.waterDistance, d.fanSpeed, d.workerActive]);
+    const headers = ['Time', 'Source', 'CO_Raw_ADC', 'Methane_Raw_ADC', 'Water1_cm', 'Water2_cm', 'CO_ppm', 'Methane_ppm', 'FanSpeed'];
+    const rows = history.map((d) => [
+      d.time,
+      d.source ?? 'HARDWARE',
+      d.coRaw ?? '',
+      d.methaneRaw ?? '',
+      d.water1Cm ?? '',
+      d.water2Cm ?? '',
+      d.co ?? '',
+      d.methane ?? '',
+      d.fanSpeed,
+    ]);
     const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
     const dlAnchor = document.createElement('a');
     dlAnchor.setAttribute('href', encodeURI(csvContent));
@@ -129,11 +139,24 @@ export const SensorHistoryPage: React.FC = () => {
                 }}
               />
               <Legend wrapperStyle={{ fontSize: '11px', fontFamily: 'monospace', paddingTop: '10px' }} />
-              <Area type="monotone" dataKey="co" fill="#2346C7" fillOpacity={0.2} stroke="#2346C7" strokeWidth={2} name="CO (ppm)" />
-              <Line type="monotone" dataKey="h2s" stroke="#9333ea" strokeWidth={2} name="H₂S (ppm)" />
-              <Line type="monotone" dataKey="methane" stroke="#D64545" strokeWidth={2} name="Methane (ppm)" />
-              <Line type="monotone" dataKey="oxygen" stroke="#16a34a" strokeWidth={1.5} strokeDasharray="3 3" name="Oxygen (%)" />
-              <Line type="monotone" dataKey="waterDistance" stroke="#0891b2" strokeWidth={2} strokeDasharray="5 5" name="Water Clearance (cm)" />
+              <Area
+                type="monotone"
+                dataKey={dataMode === 'SIMULATOR' ? 'co' : 'coRaw'}
+                fill="#2346C7"
+                fillOpacity={0.2}
+                stroke="#2346C7"
+                strokeWidth={2}
+                name={dataMode === 'SIMULATOR' ? 'CO (ppm)' : 'MQ-7 CO (Raw ADC)'}
+              />
+              <Line
+                type="monotone"
+                dataKey={dataMode === 'SIMULATOR' ? 'methane' : 'methaneRaw'}
+                stroke="#D64545"
+                strokeWidth={2}
+                name={dataMode === 'SIMULATOR' ? 'Methane (ppm)' : 'MQ-4 Methane (Raw ADC)'}
+              />
+              <Line type="monotone" dataKey="water1Cm" stroke="#0891b2" strokeWidth={2} strokeDasharray="5 5" name="Water #1 (cm)" />
+              <Line type="monotone" dataKey="water2Cm" stroke="#16a34a" strokeWidth={2} strokeDasharray="3 3" name="Water #2 (cm)" />
             </ComposedChart>
           </ResponsiveContainer>
         </div>

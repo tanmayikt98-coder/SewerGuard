@@ -214,12 +214,12 @@ export const WorkerMovementPage: React.FC = () => {
             <div className="bg-warm-ivory p-3.5 rounded-xl border border-bomb-beige/60">
               <span className="text-[10px] uppercase text-deep-graphite/60">X-Axis Lateral</span>
               <div className="text-xl font-bold font-mono text-deep-graphite mt-1">
-                {workerMovement.accelX} g
+                {workerMovement.accelX !== null ? `${workerMovement.accelX.toFixed(2)} m/s²` : '--'}
               </div>
               <div className="w-full bg-bomb-beige/50 h-1.5 rounded-full mt-2 overflow-hidden">
                 <div
                   className="bg-cobalt h-full"
-                  style={{ width: `${Math.min(100, Math.abs(workerMovement.accelX) * 50)}%` }}
+                  style={{ width: `${Math.min(100, Math.abs(workerMovement.accelX ?? 0) * 5)}%` }}
                 />
               </div>
             </div>
@@ -228,12 +228,12 @@ export const WorkerMovementPage: React.FC = () => {
             <div className="bg-warm-ivory p-3.5 rounded-xl border border-bomb-beige/60">
               <span className="text-[10px] uppercase text-deep-graphite/60">Y-Axis Sagittal</span>
               <div className="text-xl font-bold font-mono text-deep-graphite mt-1">
-                {workerMovement.accelY} g
+                {workerMovement.accelY !== null ? `${workerMovement.accelY.toFixed(2)} m/s²` : '--'}
               </div>
               <div className="w-full bg-bomb-beige/50 h-1.5 rounded-full mt-2 overflow-hidden">
                 <div
                   className="bg-cobalt h-full"
-                  style={{ width: `${Math.min(100, Math.abs(workerMovement.accelY) * 50)}%` }}
+                  style={{ width: `${Math.min(100, Math.abs(workerMovement.accelY ?? 0) * 5)}%` }}
                 />
               </div>
             </div>
@@ -242,12 +242,12 @@ export const WorkerMovementPage: React.FC = () => {
             <div className="bg-warm-ivory p-3.5 rounded-xl border border-bomb-beige/60">
               <span className="text-[10px] uppercase text-deep-graphite/60">Z-Axis Vertical</span>
               <div className="text-xl font-bold font-mono text-deep-graphite mt-1">
-                {workerMovement.accelZ} g
+                {workerMovement.accelZ !== null ? `${workerMovement.accelZ.toFixed(2)} m/s²` : '--'}
               </div>
               <div className="w-full bg-bomb-beige/50 h-1.5 rounded-full mt-2 overflow-hidden">
                 <div
                   className="bg-safe-green h-full"
-                  style={{ width: `${Math.min(100, Math.abs(workerMovement.accelZ) * 80)}%` }}
+                  style={{ width: `${Math.min(100, Math.abs(workerMovement.accelZ ?? 0) * 8)}%` }}
                 />
               </div>
             </div>
@@ -259,7 +259,7 @@ export const WorkerMovementPage: React.FC = () => {
               <div>
                 <span className="text-[10px] uppercase text-deep-graphite/60">Z-Gyro Angular</span>
                 <div className="text-lg font-bold text-deep-graphite mt-0.5">
-                  {workerMovement.gyroZ} °/s
+                  {workerMovement.gyroZ !== null ? `${workerMovement.gyroZ.toFixed(2)} rad/s` : '--'}
                 </div>
               </div>
               <Activity className="w-5 h-5 text-cobalt" />
@@ -267,12 +267,12 @@ export const WorkerMovementPage: React.FC = () => {
 
             <div className="bg-warm-ivory p-3.5 rounded-xl border border-bomb-beige/60 flex items-center justify-between">
               <div>
-                <span className="text-[10px] uppercase text-deep-graphite/60">Entrant Heart Rate</span>
-                <div className="text-lg font-bold text-emergency-red mt-0.5 flex items-center gap-1">
-                  <span>{workerMovement.heartRateBpm} BPM</span>
+                <span className="text-[10px] uppercase text-deep-graphite/60">Heart Rate Sensor</span>
+                <div className="text-sm font-bold text-deep-graphite/70 mt-0.5 flex items-center gap-1">
+                  <span>{workerMovement.heartRateBpm !== null ? `${workerMovement.heartRateBpm} BPM` : 'Not Installed'}</span>
                 </div>
               </div>
-              <Heart className="w-5 h-5 text-emergency-red animate-pulse" />
+              <Heart className="w-5 h-5 text-deep-graphite/30" />
             </div>
           </div>
         </div>

@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from database import Base, SessionLocal, engine
+from database import Base, SessionLocal, engine, ensure_schema_compatible
 from models import Alert, DeviceState, SensorReading, Worker
 from routes import alerts, devices, sensors, workers, simulator
 
@@ -31,6 +31,7 @@ def seed_demo_data() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     Base.metadata.create_all(bind=engine)
+    ensure_schema_compatible(engine)
     seed_demo_data()
     yield
 

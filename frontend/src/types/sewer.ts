@@ -1,8 +1,54 @@
 export type SystemStatus = 'SECURE' | 'WARNING' | 'CRITICAL' | 'ENTRY_GRANTED' | 'EVACUATE';
 
-export type TelemetryDataSource = 'BACKEND_LIVE' | 'SIMULATED';
+export type TelemetryDataSource = 'HARDWARE_LIVE' | 'HARDWARE_OFFLINE' | 'SIMULATED' | 'BACKEND_LIVE';
 
 export type HazardClassification = 'SAFE' | 'CAUTION' | 'DANGER';
+
+export interface HardwareTelemetry {
+  deviceId: string;
+  deviceOnline: boolean;
+  connectionStatus: 'ONLINE' | 'OFFLINE';
+  lastSeenAt: string | null;
+  secondsSinceLastSeen: number | null;
+  wifiRssi: number | null;
+  uptimeMs: number | null;
+  firmwareVersion: string | null;
+  coRaw: number | null;
+  coMv: number | null;
+  methaneRaw: number | null;
+  methaneMv: number | null;
+  water1Cm: number | null;
+  water2Cm: number | null;
+  water1Online: boolean | null;
+  water2Online: boolean | null;
+  mpuOnline: boolean | null;
+  imuChip: string | null;
+  accelX: number | null;
+  accelY: number | null;
+  accelZ: number | null;
+  accelMagnitude: number | null;
+  gyroX: number | null;
+  gyroY: number | null;
+  gyroZ: number | null;
+  gyroMagnitude: number | null;
+  imuTempC: number | null;
+  fallDetected: boolean;
+  rfidOnline: boolean | null;
+  workerUid: string | null;
+  workerPresent: boolean;
+  gasDanger: boolean;
+  gasWarning: boolean;
+  waterDanger: boolean;
+  waterWarning: boolean;
+  workerEmergency: boolean;
+  sensorFault: boolean;
+  safetyStatus: HazardClassification | null;
+  buzzerOn: boolean;
+  fanOn: boolean;
+  ledState: string | null;
+  statusReason: string | null;
+  recordedAt: string | null;
+}
 
 export interface BackendConnectionState {
   connected: boolean;
@@ -12,28 +58,40 @@ export interface BackendConnectionState {
   loading: boolean;
   activeAlertsCount: number;
   registeredWorkersCount: number;
+  deviceOnline: boolean;
+  deviceStatus: 'ONLINE' | 'OFFLINE';
+  deviceLastSeenAt: string | null;
 }
 
 export interface GasReading {
-  co: number; // ppm (safe < 35, caution 35-100, danger > 100)
-  methane: number; // ppm (safe < 5000, caution 5000-10000, danger > 10000)
-  methaneLelPct: number; // % LEL (50,000 ppm = 100% LEL)
-  oxygen: number; // % (safe 19.5-23.5%, caution 19.0-19.5% or 23.5-24%, danger < 19% or > 24%)
-  h2s: number; // ppm (safe < 5, caution 5-10, danger > 10)
+  co: number | null; // Calibrated CO in ppm (simulator only; null for uncalibrated MQ-7 hardware)
+  methane: number | null; // Calibrated Methane in ppm (simulator only)
+  methaneLelPct: number | null; // % LEL (simulator only)
+  oxygen: number | null; // % O2 (null when no oxygen sensor installed)
+  h2s: number | null; // H2S ppm (null when no H2S sensor installed)
+  coRaw: number | null; // ESP32 12-bit raw ADC (0-4095)
+  coMv: number | null; // ESP32 ADC calibrated mV
+  methaneRaw: number | null; // ESP32 12-bit raw ADC (0-4095)
+  methaneMv: number | null; // ESP32 ADC calibrated mV
   dataSource: TelemetryDataSource;
 }
 
 export interface WaterLevel {
-  distanceCm: number; // Distance from ultrasonic sensor at top to water surface (0 to 200cm)
-  waterDepthCm: number; // Water depth in cm
-  flowRateLps: number; // Liters per second
-  status: 'NORMAL' | 'SURGING' | 'CRITICAL_FLOOD';
+  distanceCm: number | null; // Primary/minimum online clearance distance in cm
+  water1Cm: number | null; // JSN-SR04T #1 (GPIO 16/17)
+  water2Cm: number | null; // JSN-SR04T #2 (GPIO 4/13)
+  water1Online: boolean | null;
+  water2Online: boolean | null;
+  waterDepthCm: number | null; // Simulator water depth in cm
+  flowRateLps: number | null;
+  status: 'NORMAL' | 'SURGING' | 'CRITICAL_FLOOD' | 'OFFLINE';
   dataSource: TelemetryDataSource;
 }
 
 export interface AmbientClimate {
-  temperatureC: number;
-  humidityPct: number;
+  temperatureC: number | null; // Only populated when an actual ambient temp sensor exists
+  humidityPct: number | null; // Only populated when an actual humidity sensor exists
+  imuTempC: number | null; // MPU6050/6500 internal chip die temp (hardware diagnostics)
   recordedAt: string | null;
   dataSource: TelemetryDataSource;
 }
@@ -41,14 +99,19 @@ export interface AmbientClimate {
 export interface WorkerMovement {
   isMoving: boolean;
   immobileSeconds: number;
-  posture: 'STANDING' | 'CROUCHING' | 'FALLEN' | 'STATIONARY';
-  accelX: number;
-  accelY: number;
-  accelZ: number;
-  gyroZ: number;
-  heartRateBpm: number;
+  posture: 'STANDING' | 'CROUCHING' | 'FALLEN' | 'STATIONARY' | 'OFFLINE';
+  accelX: number | null;
+  accelY: number | null;
+  accelZ: number | null;
+  accelMagnitude: number | null;
+  gyroX: number | null;
+  gyroY: number | null;
+  gyroZ: number | null;
+  heartRateBpm: number | null; // null unless a real heart-rate sensor is connected
   fallDetected: boolean;
-  dataSource: 'SIMULATED' | 'AWAITING_ESP32_IMU';
+  mpuOnline: boolean | null;
+  imuChip: string | null;
+  dataSource: TelemetryDataSource | 'AWAITING_ESP32_IMU';
 }
 
 export interface WorkerBadge {
@@ -74,7 +137,7 @@ export interface FanState {
   exhaustActive: boolean;
   powerWatts: number;
   backendSync: boolean;
-  isPhysical: boolean; // Differentiates physical fan actuation from software demonstration state
+  isPhysical: boolean;
   hardwareNote?: string;
 }
 
@@ -101,21 +164,25 @@ export interface EmergencyAlert {
   severity: 'INFO' | 'WARNING' | 'CRITICAL';
   title: string;
   message: string;
-  source: 'GAS_SENSOR' | 'WATER_LEVEL' | 'FALL_DETECTOR' | 'IMMOBILITY' | 'MANUAL_SOS' | 'SYSTEM' | 'BACKEND_API';
+  source: 'GAS_SENSOR' | 'WATER_LEVEL' | 'FALL_DETECTOR' | 'IMMOBILITY' | 'MANUAL_SOS' | 'SYSTEM' | 'BACKEND_API' | 'HARDWARE';
   resolved: boolean;
-  origin: 'BACKEND' | 'SIMULATION';
+  origin: 'HARDWARE' | 'SIMULATION' | 'BACKEND';
 }
 
 export interface HistoricalDataPoint {
   time: string;
-  co: number;
-  methane: number;
-  h2s?: number;
-  oxygen?: number;
-  waterDistance: number;
+  co: number | null;
+  methane: number | null;
+  coRaw?: number | null;
+  methaneRaw?: number | null;
+  h2s?: number | null;
+  oxygen?: number | null;
+  waterDistance: number | null;
+  water1Cm?: number | null;
+  water2Cm?: number | null;
   fanSpeed: number;
   workerActive: number;
-  source?: 'BACKEND' | 'SIMULATION';
+  source?: 'HARDWARE' | 'BACKEND' | 'SIMULATION';
 }
 
 export interface SystemSettingsConfig {

@@ -77,8 +77,8 @@ const AppContent: React.FC = () => {
               <span className="font-bold text-cobalt">SEWERGUARD</span> — Smart Sewer Entry & Worker Safety Automation System
             </div>
             <div className="flex items-center gap-4 text-[11px]">
-              <span>Hardware: ESP32 + MQ-7 + MQ-4 + HC-SR04 + MPU6050 + RC522</span>
-              <span>OSHA 1910.146 Compliant</span>
+              <span>Hardware: ESP32 + MQ-7 + MQ-4 + Dual JSN-SR04T + MPU6050 + MFRC522</span>
+              <span>Prototype Safety Monitor</span>
             </div>
           </div>
         </footer>

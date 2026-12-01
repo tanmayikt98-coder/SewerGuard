@@ -42,8 +42,12 @@ export const VentilationPage: React.FC = () => {
                 <Badge variant={fan.mode === 'AUTO' ? 'cobalt' : 'sand'} size="sm">
                   {fan.mode} PURGE
                 </Badge>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/15 text-amber-800 border border-amber-500/30 font-semibold">
-                  SOFTWARE RELAY STATE
+                <span className={`text-[10px] font-mono px-2 py-0.5 rounded border font-semibold ${
+                  fan.isPhysical
+                    ? 'bg-safe-green/15 text-safe-green border-safe-green/30'
+                    : 'bg-amber-500/15 text-amber-800 border-amber-500/30'
+                }`}>
+                  {fan.isPhysical ? 'PHYSICAL ESP32 RELAY (GPIO 14)' : 'OFFLINE / SOFTWARE'}
                 </span>
               </div>
 

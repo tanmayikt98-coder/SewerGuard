@@ -41,7 +41,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isOpen,
   onToggleOpen,
 }) => {
-  const { systemStatus, alerts, rfidWorkers, settings, backendState } = useSewer();
+  const { systemStatus, alerts, rfidWorkers, backendState } = useSewer();
 
   const unreadAlerts = alerts.filter((a) => !a.resolved).length;
   const undergroundCount = rfidWorkers.filter((w) => w.locationStatus === 'UNDERGROUND').length;
@@ -60,7 +60,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      {/* Mobile Backdrop */}
       {isOpen && (
         <div
           className="fixed inset-0 bg-deep-graphite/60 backdrop-blur-sm z-40 lg:hidden"
@@ -68,13 +67,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         />
       )}
 
-      {/* Sidebar Container */}
       <aside
         className={`fixed top-0 bottom-0 left-0 z-50 w-72 bg-cobalt text-white flex flex-col justify-between shadow-2xl border-r border-cobalt-600/80 overflow-x-hidden transition-transform duration-300 ease-in-out lg:translate-x-0 ${
           isOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        {/* Top: Brand Identity */}
         <div>
           <div className="px-5 py-5 border-b border-white/15 flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -99,7 +96,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           </div>
 
-          {/* Quick Status Pill */}
           <div className="px-5 py-3 bg-cobalt-700/60 border-b border-white/10 flex items-center justify-between text-xs font-mono">
             <span className="text-bomb-beige">SYSTEM STATUS</span>
             <span
@@ -115,7 +111,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </span>
           </div>
 
-          {/* Navigation Links */}
           <nav className="p-4 space-y-1.5 overflow-y-auto max-h-[calc(100vh-280px)]">
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -139,13 +134,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </div>
 
                   {item.badge !== undefined && item.badge > 0 && (
-                    <span
-                      className={`text-[10px] font-mono px-2 py-0.5 rounded-full font-bold ${
-                        isActive
-                          ? 'bg-emergency-red text-white'
-                          : 'bg-emergency-red text-white'
-                      }`}
-                    >
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full font-bold bg-emergency-red text-white">
                       {item.badge}
                     </span>
                   )}
@@ -155,7 +144,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </nav>
         </div>
 
-        {/* Bottom Hardware & Attendant Panel */}
         <div className="p-4 border-t border-white/15 bg-cobalt-800/80 space-y-2.5 text-xs font-mono">
           <div className="flex items-center justify-between text-bomb-beige/90">
             <span className="flex items-center gap-1.5">
@@ -173,20 +161,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span>FastAPI Backend:</span>
             </span>
             <span className={`font-bold ${backendState.connected ? 'text-safe-green' : 'text-emergency-red'}`}>
-              {backendState.connected ? 'ONLINE (8001)' : 'OFFLINE'}
+              {backendState.connected ? 'ONLINE' : 'OFFLINE'}
             </span>
           </div>
 
           <div className="flex items-center justify-between text-white/70 text-[11px]">
             <span className="flex items-center gap-1.5">
-              <Wifi className="w-3.5 h-3.5 text-safe-green" />
-              <span>ESP32 Node 01:</span>
+              <Wifi className={`w-3.5 h-3.5 ${backendState.deviceOnline ? 'text-safe-green' : 'text-emergency-red'}`} />
+              <span>ESP32 Hardware:</span>
             </span>
-            <span className="text-safe-green font-bold">{settings.esp32Status}</span>
+            <span className={`font-bold ${backendState.deviceOnline ? 'text-safe-green' : 'text-emergency-red'}`}>
+              {backendState.deviceOnline ? 'DEVICE ONLINE' : 'DEVICE OFFLINE'}
+            </span>
           </div>
 
           <div className="pt-2 text-[10px] text-white/50 text-center tracking-wider border-t border-white/10">
-            SEWERGUARD v2.4 // REL. 2026-Q4
+            SEWERGUARD v2.4 // HARDWARE SYNC
           </div>
         </div>
       </aside>
