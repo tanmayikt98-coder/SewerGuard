@@ -35,6 +35,14 @@ const EMPTY_HARDWARE: HardwareTelemetry = {
   lastSeenAt: null,
   secondsSinceLastSeen: null,
   wifiRssi: null,
+  wifiConnected: false,
+  lastHttpStatus: null,
+  lastSuccessfulUploadAt: null,
+  lastUploadFailureAt: null,
+  lastUploadError: null,
+  uploadSuccessCount: null,
+  uploadFailCount: null,
+  queueDepth: null,
   uptimeMs: null,
   firmwareVersion: null,
   coRaw: null,
@@ -60,6 +68,8 @@ const EMPTY_HARDWARE: HardwareTelemetry = {
   rfidOnline: null,
   workerUid: null,
   workerPresent: false,
+  gasSensorsValid: null,
+  waterSensorsValid: null,
   gasDanger: false,
   gasWarning: false,
   waterDanger: false,
@@ -256,7 +266,7 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     powerWatts: 0,
     backendSync: false,
     isPhysical: false,
-    hardwareNote: 'Awaiting ESP32 physical relay telemetry (GPIO 14).',
+    hardwareNote: 'Awaiting ESP32 physical relay telemetry (GPIO 27).',
   });
 
   const [alerts, setAlerts] = useState<EmergencyAlert[]>([]);
@@ -286,6 +296,10 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const lastHwReadingIdRef = useRef<number | null>(null);
   const lastAlertCountRef = useRef<number>(-1);
   const lastSyncExtrasAtRef = useRef<number>(0);
+  const rfidWorkersRef = useRef<WorkerBadge[]>(rfidWorkers);
+  useEffect(() => {
+    rfidWorkersRef.current = rfidWorkers;
+  }, [rfidWorkers]);
 
   const isSimulatorMode = simulatorRunning || simGasDanger || simWaterRise || simImmobility || manualSimView;
   const dataMode: DataViewMode = isSimulatorMode
@@ -382,18 +396,44 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const buildHardwareHazard = (r: BackendSensorReading, online: boolean): HazardAssessment => {
     const coRaw = r.co_raw ?? 0;
     const ch4Raw = r.methane_raw ?? 0;
+    const gasValid = r.gas_sensors_valid ?? (coRaw > 10 && ch4Raw > 10);
 
-    const co_status: HazardClassification =
-      coRaw >= 3000 ? 'DANGER' : coRaw >= 2000 || coRaw <= 10 ? 'CAUTION' : 'SAFE';
-    const methane_status: HazardClassification =
-      ch4Raw >= 3000 ? 'DANGER' : ch4Raw >= 2000 || ch4Raw <= 10 ? 'CAUTION' : 'SAFE';
+    const co_status: HazardClassification = r.gas_danger
+      ? (coRaw >= 2000 || ch4Raw < 2000 ? 'DANGER' : 'SAFE')
+      : coRaw <= 10 || !gasValid
+      ? 'CAUTION'
+      : r.gas_warning && coRaw >= ch4Raw
+      ? 'CAUTION'
+      : coRaw >= 3000
+      ? 'DANGER'
+      : coRaw >= 2000
+      ? 'CAUTION'
+      : 'SAFE';
+    const methane_status: HazardClassification = r.gas_danger
+      ? (ch4Raw >= 2000 || coRaw < 2000 ? 'DANGER' : 'SAFE')
+      : ch4Raw <= 10 || !gasValid
+      ? 'CAUTION'
+      : r.gas_warning && ch4Raw >= coRaw
+      ? 'CAUTION'
+      : ch4Raw >= 3000
+      ? 'DANGER'
+      : ch4Raw >= 2000
+      ? 'CAUTION'
+      : 'SAFE';
     const water_status: HazardClassification = r.water_danger
       ? 'DANGER'
-      : r.water_warning || r.water1_online === false || r.water2_online === false
+      : r.water_warning || r.water_sensors_valid === false || r.water1_online === false || r.water2_online === false
       ? 'CAUTION'
       : 'SAFE';
 
-    const overall: HazardClassification = r.safety_status || (r.fall_detected || r.gas_danger || r.water_danger ? 'DANGER' : r.gas_warning || r.water_warning || r.sensor_fault ? 'CAUTION' : 'SAFE');
+    const overall: HazardClassification =
+      r.safety_status === 'SAFE' || r.safety_status === 'CAUTION' || r.safety_status === 'DANGER'
+        ? r.safety_status
+        : r.fall_detected || r.gas_danger || r.water_danger || r.worker_emergency
+        ? 'DANGER'
+        : r.gas_warning || r.water_warning || r.sensor_fault
+        ? 'CAUTION'
+        : 'SAFE';
 
     const msgs: string[] = [];
     if (!online) {
@@ -544,6 +584,14 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
           lastSeenAt: dev?.last_seen_at || hwReading?.recorded_at || null,
           secondsSinceLastSeen: dev?.seconds_since_last_seen ?? null,
           wifiRssi: dev?.wifi_rssi ?? hwReading?.wifi_rssi ?? null,
+          wifiConnected: Boolean(devOnline && (dev?.wifi_connected ?? true)),
+          lastHttpStatus: dev?.last_http_status ?? null,
+          lastSuccessfulUploadAt: dev?.last_successful_upload_at ?? dev?.last_seen_at ?? hwReading?.recorded_at ?? null,
+          lastUploadFailureAt: dev?.last_upload_failure_at ?? null,
+          lastUploadError: dev?.last_upload_error ?? null,
+          uploadSuccessCount: dev?.upload_success_count ?? null,
+          uploadFailCount: dev?.upload_fail_count ?? null,
+          queueDepth: dev?.queue_depth ?? null,
           uptimeMs: dev?.uptime_ms ?? hwReading?.uptime_ms ?? null,
           firmwareVersion: dev?.firmware_version ?? null,
           coRaw: hwReading?.co_raw ?? dev?.co_raw ?? null,
@@ -569,6 +617,18 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
           rfidOnline: hwReading?.rfid_online ?? dev?.rfid_online ?? null,
           workerUid: hwReading?.worker_uid ?? dev?.worker_uid ?? null,
           workerPresent: Boolean(hwReading?.worker_present ?? dev?.worker_present ?? false),
+          gasSensorsValid:
+            hwReading?.gas_sensors_valid ??
+            dev?.gas_sensors_valid ??
+            (hwReading?.co_raw !== undefined && hwReading?.co_raw !== null && hwReading?.methane_raw !== undefined && hwReading?.methane_raw !== null
+              ? hwReading.co_raw > 10 && hwReading.methane_raw > 10
+              : null),
+          waterSensorsValid:
+            hwReading?.water_sensors_valid ??
+            dev?.water_sensors_valid ??
+            (hwReading?.water1_online !== undefined || hwReading?.water2_online !== undefined
+              ? Boolean(hwReading?.water1_online) && hwReading?.water2_online !== false
+              : null),
           gasDanger: Boolean(hwReading?.gas_danger ?? dev?.gas_danger ?? false),
           gasWarning: Boolean(hwReading?.gas_warning ?? false),
           waterDanger: Boolean(hwReading?.water_danger ?? dev?.water_danger ?? false),
@@ -669,8 +729,8 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
             isPhysical: devOnline,
             hardwareNote: devOnline
               ? fanIsOn
-                ? 'Physical 12V Fan Relay: ON (Controlled by ESP32 GPIO 14)'
-                : 'Physical 12V Fan Relay: OFF (Controlled by ESP32 GPIO 14)'
+                ? 'Physical 12V Fan Relay: ON (Controlled by ESP32 GPIO 27)'
+                : 'Physical 12V Fan Relay: OFF (Controlled by ESP32 GPIO 27)'
               : 'ESP32 offline — last known physical fan state shown.',
           }));
 
@@ -682,15 +742,31 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
           }
           prevHwSafetyRef.current = devOnline ? haz.overall_status : 'OFFLINE';
 
+          const matchedWorker =
+            r.worker_present && r.worker_uid && r.worker_uid !== 'NONE'
+              ? rfidWorkersRef.current.find((w) => w.rfidUid.toUpperCase() === r.worker_uid!.toUpperCase()) || {
+                  id: `hw-${r.worker_uid}`,
+                  rfidUid: r.worker_uid,
+                  name: `Tag ${r.worker_uid}`,
+                  role: 'Hardware RFID Tag',
+                  bloodGroup: 'N/A',
+                  certifications: [],
+                  authorized: false,
+                  locationStatus: 'UNDERGROUND' as const,
+                  source: 'BACKEND' as const,
+                }
+              : null;
+
           const safeToEnter = devOnline && haz.overall_status === 'SAFE' && Boolean(r.worker_present);
           setEntryAuth((prev) => ({
             ...prev,
             status: !devOnline ? 'LOCKED' : haz.overall_status === 'DANGER' ? 'EMERGENCY_LOCKDOWN' : safeToEnter ? 'AUTHORIZED' : 'DENIED',
             coverSolenoidLocked: !safeToEnter,
             hazardClassification: haz.overall_status,
+            authorizedWorker: matchedWorker,
             preChecks: {
               ...prev.preChecks,
-              gasLevelsSafe: devOnline && !r.gas_danger && !r.gas_warning && !r.sensor_fault,
+              gasLevelsSafe: devOnline && !r.gas_danger && !r.gas_warning && r.gas_sensors_valid !== false && !r.sensor_fault,
               waterLevelSafe: devOnline && !r.water_danger && !r.water_warning && Boolean(r.water1_online || r.water2_online),
               ventilationPurged: fanIsOn || (devOnline && haz.overall_status === 'SAFE'),
               rfidVerified: Boolean(r.worker_present && r.worker_uid && r.worker_uid !== 'NONE'),
@@ -741,7 +817,7 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         }
 
         if (statusRes.latest_worker_scan) {
-          applyLatestScanFromBackend(statusRes.latest_worker_scan, rfidWorkers);
+          applyLatestScanFromBackend(statusRes.latest_worker_scan, rfidWorkersRef.current);
         }
       }
 
@@ -770,13 +846,12 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       }));
       setSettings((prev) => ({ ...prev, esp32Status: 'DISCONNECTED' }));
     }
-  }, [isSimulatorMode, applyLatestScanFromBackend, rfidWorkers, refreshAlertsAndHistory]);
+  }, [isSimulatorMode, applyLatestScanFromBackend, refreshAlertsAndHistory]);
 
-  // Initial load + 2-second polling loop
+  // Initial worker load (runs once on mount)
   useEffect(() => {
     let isMounted = true;
-
-    async function loadInitial() {
+    async function loadWorkersInitial() {
       try {
         setBackendState((prev) => ({ ...prev, loading: true }));
         const backendWorkers: BackendWorker[] = await apiService.getWorkers();
@@ -800,24 +875,28 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       } catch {
         // Keep empty list if offline
       }
-
       if (isMounted) {
         await refreshAlertsAndHistory(true);
         await syncWithBackend();
       }
     }
+    loadWorkersInitial();
+    return () => {
+      isMounted = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-    loadInitial();
-
+  // Live 2-second backend polling loop
+  useEffect(() => {
     const interval = setInterval(() => {
       syncWithBackend();
     }, 2000);
 
     return () => {
-      isMounted = false;
       clearInterval(interval);
     };
-  }, [syncWithBackend, refreshAlertsAndHistory]);
+  }, [syncWithBackend]);
 
   const calculateSystemStatus = useCallback((): SystemStatus => {
     if (simEmergency) return 'CRITICAL';

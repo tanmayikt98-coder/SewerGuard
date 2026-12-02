@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useSewer } from '../context/SewerContext';
 import { Badge } from '../components/common/Badge';
+import { DeviceDiagnosticsPanel } from '../components/diagnostics/DeviceDiagnosticsPanel';
 import {
   ResponsiveContainer,
   LineChart,
@@ -57,16 +58,16 @@ export const LiveMonitoringPage: React.FC = () => {
       id: 'JSN-SR04T-02',
       name: 'Waterproof Ultrasonic #2',
       model: 'JSN-SR04T (Top-Down)',
-      pin: 'Trig: GPIO 4 | Echo: GPIO 13 (Divided)',
+      pin: 'Trig: GPIO 25 | Echo: GPIO 26 (Divided)',
       status: !hardware.deviceOnline || !water.water2Online ? 'OFFLINE' : (water.water2Cm ?? 999) < 23 ? 'CRITICAL' : (water.water2Cm ?? 999) < 35 ? 'WARNING' : 'OPTIMAL',
       reading: water.water2Online && water.water2Cm !== null ? `${water.water2Cm.toFixed(1)} cm` : 'OFFLINE',
-      sampleRate: '2000 ms',
+      sampleRate: '500 ms',
     },
     {
       id: 'MPU-IMU-01',
       name: '6-Axis IMU & Fall Sensor',
       model: hardware.imuChip || 'MPU6050 / MPU6500',
-      pin: 'I2C SDA: GPIO 21 | SCL: GPIO 22',
+      pin: 'I2C SDA: GPIO 33 | SCL: GPIO 22',
       status: !hardware.deviceOnline || !hardware.mpuOnline ? 'OFFLINE' : hardware.fallDetected ? 'CRITICAL' : 'OPTIMAL',
       reading: hardware.mpuOnline ? `|a|=${hardware.accelMagnitude?.toFixed(2) ?? '--'} m/s²` : 'OFFLINE',
       sampleRate: '50 ms (20 Hz)',
@@ -75,16 +76,16 @@ export const LiveMonitoringPage: React.FC = () => {
       id: 'MFRC522-RFID',
       name: 'Worker Badge Reader',
       model: 'MFRC522 13.56MHz SPI',
-      pin: 'SS:5 RST:27 SCK:18 MISO:19 MOSI:23',
+      pin: 'SS:5 RST:21 SCK:18 MISO:19 MOSI:23',
       status: !hardware.deviceOnline || !hardware.rfidOnline ? 'OFFLINE' : 'OPTIMAL',
       reading: hardware.workerPresent ? `UID: ${hardware.workerUid}` : 'No Tag',
       sampleRate: 'Continuous Poll',
     },
     {
       id: 'ACTUATORS',
-      name: 'Buzzer, LEDs & Fan Relay',
-      model: 'Active Buzzer + 12V Fan Relay',
-      pin: 'Buz:32 Fan:14 LEDs:25/26/33',
+      name: 'Buzzer, RGB LED & Fan Relay',
+      model: 'Active Buzzer + Common-Anode RGB + 12V Fan',
+      pin: 'Buz:32 Fan:27 RGB:13/14/4',
       status: hardware.buzzerOn ? 'CRITICAL' : hardware.fanOn ? 'WARNING' : 'OPTIMAL',
       reading: `Buz:${hardware.buzzerOn ? 'ON' : 'OFF'} Fan:${hardware.fanOn ? 'ON' : 'OFF'} LED:${hardware.ledState || '--'}`,
       sampleRate: 'Immediate',
@@ -98,11 +99,16 @@ export const LiveMonitoringPage: React.FC = () => {
         <div>
           <div className="flex flex-wrap items-center gap-2 mb-1">
             <span className="text-xs font-mono uppercase tracking-widest text-deep-graphite/60">
-              NODE ID: {hardware.deviceId} // FW {hardware.firmwareVersion || '2.3.0'}
+              NODE ID: {hardware.deviceId} // FW {hardware.firmwareVersion || '2.4.0'}
             </span>
             <Badge variant={backendState.deviceOnline ? 'safe' : 'danger'} size="sm">
               {backendState.deviceOnline ? 'DEVICE ONLINE' : 'DEVICE OFFLINE'}
             </Badge>
+            {dataMode === 'HARDWARE_LIVE' && hardware.sensorFault && (
+              <Badge variant="warning" size="sm">
+                SENSOR ERROR
+              </Badge>
+            )}
             <Badge
               variant={hazard.overall_status === 'DANGER' ? 'danger' : hazard.overall_status === 'CAUTION' ? 'warning' : 'safe'}
               size="sm"
@@ -166,6 +172,9 @@ export const LiveMonitoringPage: React.FC = () => {
           <span>{hazard.disclaimer}</span>
         </div>
       </div>
+
+      {/* 1B. BROWSER-ACCESSIBLE ESP32 CLOUD & WI-FI DIAGNOSTICS */}
+      <DeviceDiagnosticsPanel />
 
       {/* 2. PRIMARY HARDWARE CARDS */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
@@ -263,7 +272,7 @@ export const LiveMonitoringPage: React.FC = () => {
               </div>
               <div>
                 <h4 className="text-xs font-bold font-mono uppercase text-deep-graphite">Water #2</h4>
-                <p className="text-[10px] font-mono text-deep-graphite/50">JSN-SR04T (4/13)</p>
+                <p className="text-[10px] font-mono text-deep-graphite/50">JSN-SR04T (25/26)</p>
               </div>
             </div>
             <Badge variant={water.water2Online ? 'safe' : 'warning'} size="sm">

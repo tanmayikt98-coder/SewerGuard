@@ -9,7 +9,10 @@ param(
 $ErrorActionPreference = "Continue"
 $ProjectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $FirmwareDir = Join-Path $ProjectRoot "firmware"
-$WifiConfigPath = Join-Path $FirmwareDir "include\wifi_config.h"
+$WifiConfigPath = Join-Path $FirmwareDir "include\wifi_secrets.h"
+if (-not (Test-Path $WifiConfigPath)) {
+    $WifiConfigPath = Join-Path $FirmwareDir "include\wifi_config.h"
+}
 $BackendUrl = "https://sewerguard-6t1t.onrender.com"
 $WebsiteUrl = "https://frontend-mu-brown-avyjlqp4ee.vercel.app"
 
@@ -49,8 +52,8 @@ function Check-BackendAndWifiConfig {
         if ($cfg -match '#define\s+WIFI_SSID\s+"([^"]*)"') {
             $ssid = $Matches[1]
             if ($ssid -eq "YOUR_WIFI_SSID" -or [string]::IsNullOrWhiteSpace($ssid)) {
-                Write-Host "[WARN] WIFI_SSID in firmware\include\wifi_config.h is still '$ssid'." -ForegroundColor Yellow
-                Write-Host "       Either edit wifi_config.h before uploading, OR send 'wifi:SSID,PASSWORD' in Serial Monitor." -ForegroundColor Yellow
+                Write-Host "[WARN] WIFI_SSID in $WifiConfigPath is still '$ssid'." -ForegroundColor Yellow
+                Write-Host "       Either edit firmware\include\wifi_secrets.h before uploading, OR send 'wifi:SSID,PASSWORD' in Serial Monitor." -ForegroundColor Yellow
             } else {
                 Write-Host "[OK]   Configured Wi-Fi SSID: $ssid" -ForegroundColor Green
             }
@@ -160,5 +163,5 @@ if (-not $DetectedPort) {
 Write-Host ""
 Write-Host "=== 5. STARTING SERIAL MONITOR ($DetectedPort @ 115200) ===" -ForegroundColor Cyan
 Write-Host "Watch for [WIFI] Connected! and [CLOUD] / HTTP=201 lines." -ForegroundColor Gray
-Write-Host "Tip: Send 'status' to check Wi-Fi/HTTP, 'r' to reset fall alarm, or Ctrl+C to exit." -ForegroundColor Gray
+Write-Host "Tip: Commands: '1'=FAN ON TEST, '0'=AUTO MODE, 'b'=BUZZER ON, 'n'=BUZZER OFF, 'status', 'r'=reset, Ctrl+C=exit." -ForegroundColor Gray
 & $PioExe device monitor -d $FirmwareDir -p $DetectedPort -b 115200

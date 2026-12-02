@@ -12,7 +12,7 @@ from schemas import FanCommand, FanState, HardwareDeviceOut, SystemStatus, Worke
 
 router = APIRouter(prefix="/api", tags=["Devices and system"])
 
-DEVICE_ONLINE_TIMEOUT_SEC = int(os.getenv("DEVICE_ONLINE_TIMEOUT_SEC", "12"))
+DEVICE_ONLINE_TIMEOUT_SEC = int(os.getenv("DEVICE_ONLINE_TIMEOUT_SEC", "15"))
 
 
 def get_fan(db: Session) -> DeviceState:
@@ -25,10 +25,14 @@ def get_fan(db: Session) -> DeviceState:
     return fan
 
 
+def _as_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+
+
 def build_hardware_device_out(dev: HardwareDevice) -> HardwareDeviceOut:
-    last_seen = dev.last_seen_at
-    if last_seen.tzinfo is None:
-        last_seen = last_seen.replace(tzinfo=timezone.utc)
+    last_seen = _as_utc(dev.last_seen_at) or utc_now()
     age_sec = max(0.0, (utc_now() - last_seen).total_seconds())
     online = age_sec <= DEVICE_ONLINE_TIMEOUT_SEC
 
@@ -39,6 +43,14 @@ def build_hardware_device_out(dev: HardwareDevice) -> HardwareDeviceOut:
         seconds_since_last_seen=round(age_sec, 1),
         last_seen_at=last_seen,
         wifi_rssi=dev.wifi_rssi,
+        wifi_connected=(bool(dev.wifi_connected) if dev.wifi_connected is not None else True) if online else False,
+        last_http_status=dev.last_http_status,
+        last_successful_upload_at=_as_utc(dev.last_successful_upload_at),
+        last_upload_failure_at=_as_utc(dev.last_upload_failure_at),
+        last_upload_error=dev.last_upload_error,
+        upload_success_count=dev.upload_success_count,
+        upload_fail_count=dev.upload_fail_count,
+        queue_depth=dev.queue_depth,
         uptime_ms=dev.uptime_ms,
         firmware_version=dev.firmware_version,
         safety_status=dev.safety_status,
@@ -60,6 +72,8 @@ def build_hardware_device_out(dev: HardwareDevice) -> HardwareDeviceOut:
         buzzer_on=dev.buzzer_on,
         fan_on=dev.fan_on,
         led_state=dev.led_state,
+        gas_sensors_valid=dev.gas_sensors_valid,
+        water_sensors_valid=dev.water_sensors_valid,
         gas_danger=dev.gas_danger,
         water_danger=dev.water_danger,
         worker_emergency=dev.worker_emergency,

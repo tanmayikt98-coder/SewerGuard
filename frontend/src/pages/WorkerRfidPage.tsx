@@ -190,10 +190,23 @@ export const WorkerRfidPage: React.FC = () => {
                 <div className="text-warm-ivory/80 text-xs mt-0.5">{lastScan.message}</div>
               </div>
             </div>
-            <div className="text-[11px] text-warm-ivory/60 flex items-center gap-1 self-end sm:self-center">
-              <Clock className="w-3.5 h-3.5" />
-              <span>Timestamp: {lastScan.timestamp}</span>
-            </div>
+              <div className="flex items-center gap-2">
+                {!lastScan.success && (
+                  <button
+                    onClick={() => {
+                      setNewUid(lastScan.scannedUid);
+                      setShowAddModal(true);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-cobalt hover:bg-cobalt-light text-white font-bold text-[11px]"
+                  >
+                    Enroll Tag {lastScan.scannedUid}
+                  </button>
+                )}
+                <div className="text-[11px] text-warm-ivory/60 flex items-center gap-1 self-end sm:self-center">
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>Timestamp: {lastScan.timestamp}</span>
+                </div>
+              </div>
           </div>
         )}
       </div>

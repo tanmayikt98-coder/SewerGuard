@@ -66,6 +66,7 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onToggleSidebar }) 
     updateSettings,
     triggerEmergencyAlert,
     backendState,
+    hardware,
     dataMode,
     syncWithBackend,
   } = useSewer();
@@ -121,8 +122,14 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onToggleSidebar }) 
                   ? 'SIMULATOR DATA'
                   : dataMode === 'HARDWARE_LIVE'
                   ? 'LIVE HARDWARE DATA'
-                  : 'HARDWARE OFFLINE'}
+                  : 'DEVICE OFFLINE'}
               </span>
+              {dataMode === 'HARDWARE_LIVE' && hardware.sensorFault && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono border font-bold bg-amber-500/15 text-amber-800 border-amber-500/40">
+                  <AlertTriangle className="w-3 h-3" />
+                  SENSOR ERROR
+                </span>
+              )}
             </div>
             <p className="text-xs font-mono text-deep-graphite/60 mt-0.5">{meta.subtitle}</p>
           </div>

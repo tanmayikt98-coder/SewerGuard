@@ -28,6 +28,7 @@ import { useSewer } from '../context/SewerContext';
 import { StatCard } from '../components/common/StatCard';
 import { Badge } from '../components/common/Badge';
 import { ManholeVisualizer } from '../components/manhole/ManholeVisualizer';
+import { DeviceDiagnosticsPanel } from '../components/diagnostics/DeviceDiagnosticsPanel';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -134,14 +135,14 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
         </div>
       )}
 
-      {/* 0B. DEVICE OFFLINE NOTICE (When in hardware mode and ESP32 is disconnected) */}
+      {/* 0B. DEVICE OFFLINE / SENSOR ERROR NOTICE */}
       {dataMode === 'HARDWARE_OFFLINE' && (
         <div className="rounded-2xl border border-amber-500/50 bg-amber-500/10 text-amber-950 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <WifiOff className="w-5 h-5 text-amber-700 shrink-0" />
             <div className="text-xs font-mono">
               <span className="font-bold uppercase tracking-wider">ESP32 DEVICE OFFLINE:</span>{' '}
-              No hardware reading received in the last 12 seconds. Local ESP32 safety continues underground independently of the website.
+              No hardware reading received in the last 15 seconds. Local ESP32 safety continues underground independently of the website.
               {hardware.recordedAt && (
                 <span className="block text-[11px] text-amber-900/80 mt-0.5">
                   Last known hardware reading: {new Date(hardware.recordedAt).toLocaleString()}
@@ -150,6 +151,19 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
             </div>
           </div>
           <Badge variant="warning" size="sm">DEVICE OFFLINE</Badge>
+        </div>
+      )}
+
+      {dataMode === 'HARDWARE_LIVE' && hardware.sensorFault && (
+        <div className="rounded-2xl border border-amber-500/60 bg-amber-500/10 text-amber-950 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0" />
+            <div className="text-xs font-mono">
+              <span className="font-bold uppercase tracking-wider">SENSOR ERROR DETECTED:</span>{' '}
+              {hardware.statusReason || 'One or more sensors are offline, disconnected, or reporting out-of-range values.'}
+            </div>
+          </div>
+          <Badge variant="warning" size="sm">SENSOR ERROR</Badge>
         </div>
       )}
 
@@ -186,8 +200,13 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
                   {backendState.deviceOnline ? 'DEVICE ONLINE' : 'DEVICE OFFLINE'}
                 </Badge>
                 <Badge variant={dataMode === 'SIMULATOR' ? 'warning' : dataMode === 'HARDWARE_LIVE' ? 'cobalt' : 'sand'} size="sm">
-                  {dataMode === 'SIMULATOR' ? 'SIMULATOR DATA' : dataMode === 'HARDWARE_LIVE' ? 'LIVE HARDWARE DATA' : 'NO LIVE STREAM'}
+                  {dataMode === 'SIMULATOR' ? 'SIMULATOR DATA' : dataMode === 'HARDWARE_LIVE' ? 'LIVE HARDWARE DATA' : 'DEVICE OFFLINE'}
                 </Badge>
+                {dataMode === 'HARDWARE_LIVE' && hardware.sensorFault && (
+                  <Badge variant="warning" size="sm">
+                    SENSOR ERROR
+                  </Badge>
+                )}
                 <Badge variant={hazardVariant} size="sm">
                   STATUS: {dataMode === 'SIMULATOR' ? hazard.overall_status : (hardware.safetyStatus || hazard.overall_status)}
                 </Badge>
@@ -359,22 +378,18 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
             status={
               !hardware.deviceOnline
                 ? 'neutral'
-                : (gas.coRaw ?? 0) >= 3000
+                : hazard.co_status === 'DANGER'
                 ? 'danger'
-                : (gas.coRaw ?? 0) >= 2000 || (gas.coRaw ?? 0) <= 10
+                : hazard.co_status === 'CAUTION' || (gas.coRaw ?? 0) <= 10
                 ? 'warning'
                 : 'safe'
             }
             badgeText={
               !hardware.deviceOnline
                 ? 'OFFLINE'
-                : (gas.coRaw ?? 0) >= 3000
-                ? 'DANGER'
-                : (gas.coRaw ?? 0) >= 2000
-                ? 'CAUTION'
                 : (gas.coRaw ?? 0) <= 10
-                ? 'CHECK'
-                : 'SAFE'
+                ? 'SENSOR ERROR'
+                : hazard.co_status
             }
             subValue={`${gas.coMv ?? '--'} mV | Raw 0-4095 (Not ppm)`}
           />
@@ -390,22 +405,18 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
             status={
               !hardware.deviceOnline
                 ? 'neutral'
-                : (gas.methaneRaw ?? 0) >= 3000
+                : hazard.methane_status === 'DANGER'
                 ? 'danger'
-                : (gas.methaneRaw ?? 0) >= 2000 || (gas.methaneRaw ?? 0) <= 10
+                : hazard.methane_status === 'CAUTION' || (gas.methaneRaw ?? 0) <= 10
                 ? 'warning'
                 : 'safe'
             }
             badgeText={
               !hardware.deviceOnline
                 ? 'OFFLINE'
-                : (gas.methaneRaw ?? 0) >= 3000
-                ? 'DANGER'
-                : (gas.methaneRaw ?? 0) >= 2000
-                ? 'CAUTION'
                 : (gas.methaneRaw ?? 0) <= 10
-                ? 'CHECK'
-                : 'SAFE'
+                ? 'SENSOR ERROR'
+                : hazard.methane_status
             }
             subValue={`${gas.methaneMv ?? '--'} mV | Raw 0-4095 (Not ppm)`}
           />
@@ -436,7 +447,7 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
             label="Water Sensor #2"
             value={water.water2Online && water.water2Cm !== null ? water.water2Cm.toFixed(1) : '--'}
             unit="cm"
-            sensorId="JSN2-4/13"
+            sensorId="JSN2-25/26"
             dataSource={water.dataSource}
             icon={Waves}
             status={
@@ -465,7 +476,7 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
                 : 'OFFLINE'
             }
             unit=""
-            sensorId="MPU-I2C"
+            sensorId="MPU-33/22"
             dataSource={workerMovement.dataSource}
             icon={Footprints}
             status={
@@ -486,12 +497,12 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
             label="Safety Actuators"
             value={hardware.deviceOnline ? (hardware.buzzerOn ? 'SIREN ON' : 'QUIET') : '--'}
             unit=""
-            sensorId="GPIO32/14"
+            sensorId="GPIO32/27"
             dataSource={gas.dataSource}
             icon={BellRing}
             status={!hardware.deviceOnline ? 'neutral' : hardware.buzzerOn ? 'danger' : hardware.fanOn ? 'warning' : 'safe'}
             badgeText={`FAN ${hardware.fanOn ? 'ON' : 'OFF'}`}
-            subValue={`LED: ${hardware.ledState || '--'} | Relay GPIO14`}
+            subValue={`LED: ${hardware.ledState || '--'} | Relay GPIO27`}
           />
 
           {/* Unavailable Sensors Honest Card */}
@@ -508,6 +519,9 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
           />
         </div>
       )}
+
+      {/* 2B. BROWSER-ACCESSIBLE ESP32 CLOUD & WI-FI DIAGNOSTICS */}
+      <DeviceDiagnosticsPanel />
 
       {/* 3. CENTRAL SHAFT VISUALIZER & RFID / FAN DUAL COLUMN */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -538,12 +552,19 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
               </div>
             </div>
 
-            {hardware.workerPresent && hardware.workerUid && hardware.workerUid !== 'NONE' && (
-              <div className="mb-3 p-2.5 rounded-xl bg-cobalt/10 border border-cobalt/30 text-xs font-mono">
-                <div className="text-[10px] text-cobalt font-bold uppercase">ESP32 Active Worker Tag</div>
-                <div className="font-bold text-deep-graphite mt-0.5">UID: {hardware.workerUid}</div>
+            <div className="mb-3 p-2.5 rounded-xl bg-cobalt/10 border border-cobalt/30 text-xs font-mono">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] text-cobalt font-bold uppercase">Worker Presence</span>
+                <Badge variant={hardware.workerPresent ? 'safe' : 'sand'} size="sm">
+                  {hardware.workerPresent ? 'PRESENT' : 'NONE'}
+                </Badge>
               </div>
-            )}
+              <div className="font-bold text-deep-graphite mt-1">
+                {hardware.workerPresent && hardware.workerUid && hardware.workerUid !== 'NONE'
+                  ? `${entryAuth.authorizedWorker?.name || 'Tag Detected'} (UID: ${hardware.workerUid})`
+                  : 'No worker badge currently checked in'}
+              </div>
+            </div>
 
             {lastScan ? (
               <div className="space-y-3">
@@ -616,6 +637,14 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
                 </span>
               </div>
               <div className="flex items-center justify-between py-1 border-b border-bomb-beige/30">
+                <span className="text-deep-graphite/70">Sensor Validity</span>
+                <span className={!backendState.deviceOnline ? 'text-deep-graphite/60' : hardware.sensorFault ? 'text-amber-700 font-bold' : 'text-safe-green font-bold'}>
+                  {!backendState.deviceOnline
+                    ? 'OFFLINE'
+                    : `Gas:${hardware.gasSensorsValid !== false ? 'OK' : 'ERR'} | W1:${hardware.water1Online ? 'OK' : 'ERR'} | W2:${hardware.water2Online ? 'OK' : 'ERR'}`}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-1 border-b border-bomb-beige/30">
                 <span className="text-deep-graphite/70">Water Clearance</span>
                 <span className={water.distanceCm !== null && water.distanceCm >= 35 ? 'text-safe-green' : 'text-amber-700'}>
                   {water.distanceCm !== null ? `${water.distanceCm} cm` : 'OFFLINE'}
@@ -628,7 +657,7 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
                 </span>
               </div>
               <div className="flex items-center justify-between py-1">
-                <span className="text-deep-graphite/70">Exhaust Fan (GPIO 14)</span>
+                <span className="text-deep-graphite/70">Exhaust Fan (GPIO 27)</span>
                 <span className={fan.exhaustActive ? 'text-cobalt font-bold' : 'text-deep-graphite/70'}>
                   {fan.exhaustActive ? 'ON (RUNNING)' : 'OFF'}
                 </span>
@@ -668,8 +697,25 @@ export const DashboardPage: React.FC<{ onNavigate: (page: any) => void }> = ({ o
                 </div>
               </div>
               <div className="bg-warm-ivory p-2.5 rounded-xl border border-bomb-beige/50">
-                <div className="text-[10px] text-deep-graphite/50">LED INDICATOR</div>
-                <div className="text-lg font-bold text-cobalt">{hardware.ledState || '--'}</div>
+                <div className="text-[10px] text-deep-graphite/50">RGB LED (13/14/4)</div>
+                <div className="text-lg font-bold flex items-center gap-1.5 text-deep-graphite">
+                  <span
+                    className={`w-3 h-3 rounded-full inline-block ${
+                      hardware.ledState === 'RED'
+                        ? 'bg-emergency-red'
+                        : hardware.ledState === 'YELLOW'
+                        ? 'bg-amber-400'
+                        : hardware.ledState === 'FAULT'
+                        ? 'bg-purple-500'
+                        : hardware.ledState === 'GREEN'
+                        ? 'bg-safe-green'
+                        : hardware.ledState === 'BLUE'
+                        ? 'bg-cobalt'
+                        : 'bg-gray-400'
+                    }`}
+                  />
+                  <span>{hardware.ledState || '--'}</span>
+                </div>
               </div>
             </div>
 

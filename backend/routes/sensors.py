@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -22,6 +24,8 @@ def _is_hardware_payload(payload: SensorReadingCreate) -> bool:
             payload.methane_raw,
             payload.water1_cm,
             payload.water2_cm,
+            payload.gas_sensors_valid,
+            payload.water_sensors_valid,
             payload.safety_status,
             payload.buzzer_on,
             payload.fan_on,
@@ -54,6 +58,13 @@ def _build_hardware_reason(data: dict) -> str:
 def create_sensor_reading(payload: SensorReadingCreate, db: Session = Depends(get_db)):
     data = payload.model_dump()
     firmware_version = data.pop("firmware_version", None)
+    wifi_connected = data.pop("wifi_connected", None)
+    data.pop("last_http_status", None)
+    last_upload_error = data.pop("last_upload_error", None)
+    last_failure_age_sec = data.pop("last_failure_age_sec", None)
+    upload_success_count = data.pop("upload_success_count", None)
+    upload_fail_count = data.pop("upload_fail_count", None)
+    queue_depth = data.pop("queue_depth", None)
     is_hardware = _is_hardware_payload(payload)
 
     if data.get("data_source") is None:
@@ -66,8 +77,37 @@ def create_sensor_reading(payload: SensorReadingCreate, db: Session = Depends(ge
         # Normalize offline ultrasonic distances (-1.0 or online=False -> None)
         if data.get("water1_online") is False or (data.get("water1_cm") is not None and data["water1_cm"] < 0):
             data["water1_cm"] = None
+            if data.get("water1_online") is None:
+                data["water1_online"] = False
+        elif data.get("water1_cm") is not None and data.get("water1_online") is None:
+            data["water1_online"] = True
+
         if data.get("water2_online") is False or (data.get("water2_cm") is not None and data["water2_cm"] < 0):
             data["water2_cm"] = None
+            if data.get("water2_online") is None:
+                data["water2_online"] = False
+        elif data.get("water2_cm") is not None and data.get("water2_online") is None:
+            data["water2_online"] = True
+
+        # Derive validity flags if omitted by hardware caller
+        if data.get("gas_sensors_valid") is None and (data.get("co_raw") is not None or data.get("methane_raw") is not None):
+            co_ok = data.get("co_raw") is None or data["co_raw"] > 10
+            ch4_ok = data.get("methane_raw") is None or data["methane_raw"] > 10
+            data["gas_sensors_valid"] = co_ok and ch4_ok
+
+        if data.get("water_sensors_valid") is None and (data.get("water1_online") is not None or data.get("water2_online") is not None):
+            w1_ok = bool(data.get("water1_online"))
+            w2_ok = data.get("water2_online") is not False
+            data["water_sensors_valid"] = w1_ok and w2_ok
+
+        if data.get("sensor_fault") is None:
+            if data.get("gas_sensors_valid") is False or data.get("water_sensors_valid") is False:
+                data["sensor_fault"] = True
+
+        # Normalize explicit SENSOR_ERROR status while setting sensor_fault=True
+        if data.get("safety_status") == "SENSOR_ERROR":
+            data["sensor_fault"] = True
+            data["safety_status"] = "CAUTION"
 
         # Derive safety_status if omitted by caller
         if data.get("safety_status") is None:
@@ -107,7 +147,25 @@ def create_sensor_reading(payload: SensorReadingCreate, db: Session = Depends(ge
 
         now = utc_now()
         dev.last_seen_at = now
+        dev.last_successful_upload_at = now
         dev.wifi_rssi = data.get("wifi_rssi")
+        dev.wifi_connected = True if wifi_connected is None else bool(wifi_connected)
+        dev.last_http_status = 201
+        if upload_success_count is not None:
+            dev.upload_success_count = upload_success_count + 1
+        else:
+            dev.upload_success_count = (dev.upload_success_count or 0) + 1
+        if upload_fail_count is not None:
+            dev.upload_fail_count = upload_fail_count
+        if queue_depth is not None:
+            dev.queue_depth = queue_depth
+        clean_err = (last_upload_error or "").strip()
+        if clean_err:
+            dev.last_upload_error = clean_err
+            if last_failure_age_sec is not None and last_failure_age_sec >= 0:
+                dev.last_upload_failure_at = now - timedelta(seconds=last_failure_age_sec)
+            elif dev.last_upload_failure_at is None:
+                dev.last_upload_failure_at = now
         dev.uptime_ms = data.get("uptime_ms")
         if firmware_version:
             dev.firmware_version = firmware_version
@@ -130,6 +188,8 @@ def create_sensor_reading(payload: SensorReadingCreate, db: Session = Depends(ge
         dev.buzzer_on = data.get("buzzer_on")
         dev.fan_on = data.get("fan_on")
         dev.led_state = data.get("led_state")
+        dev.gas_sensors_valid = data.get("gas_sensors_valid")
+        dev.water_sensors_valid = data.get("water_sensors_valid")
         dev.gas_danger = data.get("gas_danger")
         dev.water_danger = data.get("water_danger")
         dev.worker_emergency = data.get("worker_emergency")
@@ -151,6 +211,8 @@ def create_sensor_reading(payload: SensorReadingCreate, db: Session = Depends(ge
         cur_fall = bool(data.get("fall_detected"))
         cur_gas_danger = bool(data.get("gas_danger"))
         cur_water_danger = bool(data.get("water_danger"))
+        cur_worker_emergency = bool(data.get("worker_emergency"))
+        cur_sensor_fault = bool(data.get("sensor_fault"))
 
         if cur_status == "DANGER":
             new_trigger = (
@@ -162,6 +224,8 @@ def create_sensor_reading(payload: SensorReadingCreate, db: Session = Depends(ge
             if new_trigger:
                 if cur_fall:
                     alert_type = "hardware_fall_detected"
+                elif cur_worker_emergency:
+                    alert_type = "hardware_worker_emergency"
                 elif cur_gas_danger:
                     alert_type = "hardware_gas_danger"
                 elif cur_water_danger:
@@ -179,10 +243,15 @@ def create_sensor_reading(payload: SensorReadingCreate, db: Session = Depends(ge
                     )
                 )
         elif cur_status == "CAUTION" and prev_status == "SAFE":
+            alert_type = (
+                "hardware_sensor_error"
+                if cur_sensor_fault and not data.get("gas_warning") and not data.get("water_warning")
+                else "hardware_caution"
+            )
             msg = f"[ESP32 {device_id} CAUTION] {data.get('status_reason') or 'Sensor advisory condition active.'}"
             db.add(
                 Alert(
-                    alert_type="hardware_caution",
+                    alert_type=alert_type,
                     message=msg,
                     severity="warning",
                     source="hardware",

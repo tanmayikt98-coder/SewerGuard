@@ -64,6 +64,8 @@ SENSOR_READING_NEW_COLUMNS: list[tuple[str, str, str]] = [
     ("rfid_online", "BOOLEAN DEFAULT NULL", "BOOLEAN DEFAULT NULL"),
     ("worker_uid", "VARCHAR(64) DEFAULT NULL", "VARCHAR(64) DEFAULT NULL"),
     ("worker_present", "BOOLEAN DEFAULT NULL", "BOOLEAN DEFAULT NULL"),
+    ("gas_sensors_valid", "BOOLEAN DEFAULT NULL", "BOOLEAN DEFAULT NULL"),
+    ("water_sensors_valid", "BOOLEAN DEFAULT NULL", "BOOLEAN DEFAULT NULL"),
     ("gas_danger", "BOOLEAN DEFAULT NULL", "BOOLEAN DEFAULT NULL"),
     ("gas_warning", "BOOLEAN DEFAULT NULL", "BOOLEAN DEFAULT NULL"),
     ("water_danger", "BOOLEAN DEFAULT NULL", "BOOLEAN DEFAULT NULL"),
@@ -82,6 +84,19 @@ SENSOR_READING_NEW_COLUMNS: list[tuple[str, str, str]] = [
 ALERT_NEW_COLUMNS: list[tuple[str, str, str]] = [
     ("source", "VARCHAR(24) DEFAULT 'system'", "VARCHAR(24) DEFAULT 'system'"),
     ("device_id", "VARCHAR(64) DEFAULT NULL", "VARCHAR(64) DEFAULT NULL"),
+]
+
+HARDWARE_DEVICE_NEW_COLUMNS: list[tuple[str, str, str]] = [
+    ("gas_sensors_valid", "BOOLEAN DEFAULT NULL", "BOOLEAN DEFAULT NULL"),
+    ("water_sensors_valid", "BOOLEAN DEFAULT NULL", "BOOLEAN DEFAULT NULL"),
+    ("wifi_connected", "BOOLEAN DEFAULT NULL", "BOOLEAN DEFAULT NULL"),
+    ("last_http_status", "INTEGER DEFAULT NULL", "INTEGER DEFAULT NULL"),
+    ("last_successful_upload_at", "DATETIME DEFAULT NULL", "TIMESTAMPTZ DEFAULT NULL"),
+    ("last_upload_failure_at", "DATETIME DEFAULT NULL", "TIMESTAMPTZ DEFAULT NULL"),
+    ("last_upload_error", "TEXT DEFAULT NULL", "TEXT DEFAULT NULL"),
+    ("upload_success_count", "INTEGER DEFAULT NULL", "INTEGER DEFAULT NULL"),
+    ("upload_fail_count", "INTEGER DEFAULT NULL", "INTEGER DEFAULT NULL"),
+    ("queue_depth", "INTEGER DEFAULT NULL", "INTEGER DEFAULT NULL"),
 ]
 
 
@@ -158,6 +173,13 @@ def ensure_schema_compatible(target_engine: Engine) -> None:
                 if col_name not in alert_cols:
                     col_def = sqlite_def if dialect == "sqlite" else pg_def
                     conn.execute(text(f"ALTER TABLE alerts ADD COLUMN {col_name} {col_def}"))
+
+        if "hardware_devices" in existing_tables:
+            hw_cols = {c["name"] for c in inspector.get_columns("hardware_devices")}
+            for col_name, sqlite_def, pg_def in HARDWARE_DEVICE_NEW_COLUMNS:
+                if col_name not in hw_cols:
+                    col_def = sqlite_def if dialect == "sqlite" else pg_def
+                    conn.execute(text(f"ALTER TABLE hardware_devices ADD COLUMN {col_name} {col_def}"))
 
 
 def get_db() -> Generator[Session, None, None]:

@@ -47,7 +47,7 @@ export const VentilationPage: React.FC = () => {
                     ? 'bg-safe-green/15 text-safe-green border-safe-green/30'
                     : 'bg-amber-500/15 text-amber-800 border-amber-500/30'
                 }`}>
-                  {fan.isPhysical ? 'PHYSICAL ESP32 RELAY (GPIO 14)' : 'OFFLINE / SOFTWARE'}
+                  {fan.isPhysical ? 'PHYSICAL ESP32 RELAY (GPIO 27)' : 'OFFLINE / SOFTWARE'}
                 </span>
               </div>
 

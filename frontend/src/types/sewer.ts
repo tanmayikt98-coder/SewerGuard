@@ -11,6 +11,14 @@ export interface HardwareTelemetry {
   lastSeenAt: string | null;
   secondsSinceLastSeen: number | null;
   wifiRssi: number | null;
+  wifiConnected: boolean;
+  lastHttpStatus: number | null;
+  lastSuccessfulUploadAt: string | null;
+  lastUploadFailureAt: string | null;
+  lastUploadError: string | null;
+  uploadSuccessCount: number | null;
+  uploadFailCount: number | null;
+  queueDepth: number | null;
   uptimeMs: number | null;
   firmwareVersion: string | null;
   coRaw: number | null;
@@ -36,6 +44,8 @@ export interface HardwareTelemetry {
   rfidOnline: boolean | null;
   workerUid: string | null;
   workerPresent: boolean;
+  gasSensorsValid: boolean | null;
+  waterSensorsValid: boolean | null;
   gasDanger: boolean;
   gasWarning: boolean;
   waterDanger: boolean;
@@ -79,7 +89,7 @@ export interface GasReading {
 export interface WaterLevel {
   distanceCm: number | null; // Primary/minimum online clearance distance in cm
   water1Cm: number | null; // JSN-SR04T #1 (GPIO 16/17)
-  water2Cm: number | null; // JSN-SR04T #2 (GPIO 4/13)
+  water2Cm: number | null; // JSN-SR04T #2 (GPIO 25/26)
   water1Online: boolean | null;
   water2Online: boolean | null;
   waterDepthCm: number | null; // Simulator water depth in cm

@@ -61,6 +61,8 @@ class SensorReading(Base):
     worker_present: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
 
     # Independent ESP32 safety evaluation & physical actuator states
+    gas_sensors_valid: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
+    water_sensors_valid: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
     gas_danger: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
     gas_warning: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
     water_danger: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
@@ -142,6 +144,8 @@ class HardwareDevice(Base):
     buzzer_on: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
     fan_on: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
     led_state: Mapped[str | None] = mapped_column(String(16), nullable=True, default=None)
+    gas_sensors_valid: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
+    water_sensors_valid: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
     gas_danger: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
     water_danger: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
     worker_emergency: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
@@ -151,3 +155,13 @@ class HardwareDevice(Base):
     prev_gas_danger: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     prev_water_danger: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     latest_reading_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+
+    # Browser-accessible cloud/Wi-Fi upload diagnostics (never store credentials)
+    wifi_connected: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
+    last_http_status: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    last_successful_upload_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+    last_upload_failure_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+    last_upload_error: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    upload_success_count: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    upload_fail_count: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    queue_depth: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)

@@ -41,6 +41,8 @@ export interface BackendSensorReading {
   rfid_online?: boolean | null;
   worker_uid?: string | null;
   worker_present?: boolean | null;
+  gas_sensors_valid?: boolean | null;
+  water_sensors_valid?: boolean | null;
   gas_danger?: boolean | null;
   gas_warning?: boolean | null;
   water_danger?: boolean | null;
@@ -63,6 +65,14 @@ export interface BackendHardwareDevice {
   seconds_since_last_seen: number | null;
   last_seen_at: string;
   wifi_rssi: number | null;
+  wifi_connected?: boolean | null;
+  last_http_status?: number | null;
+  last_successful_upload_at?: string | null;
+  last_upload_failure_at?: string | null;
+  last_upload_error?: string | null;
+  upload_success_count?: number | null;
+  upload_fail_count?: number | null;
+  queue_depth?: number | null;
   uptime_ms: number | null;
   firmware_version: string | null;
   safety_status: 'SAFE' | 'CAUTION' | 'DANGER' | null;
@@ -84,6 +94,8 @@ export interface BackendHardwareDevice {
   buzzer_on: boolean | null;
   fan_on: boolean | null;
   led_state: string | null;
+  gas_sensors_valid?: boolean | null;
+  water_sensors_valid?: boolean | null;
   gas_danger: boolean | null;
   water_danger: boolean | null;
   worker_emergency: boolean | null;

@@ -48,19 +48,28 @@ class SensorReadingCreate(BaseModel):
     worker_uid: str | None = Field(default=None, max_length=64)
     worker_present: bool | None = Field(default=None)
 
+    gas_sensors_valid: bool | None = Field(default=None)
+    water_sensors_valid: bool | None = Field(default=None)
     gas_danger: bool | None = Field(default=None)
     gas_warning: bool | None = Field(default=None)
     water_danger: bool | None = Field(default=None)
     water_warning: bool | None = Field(default=None)
     worker_emergency: bool | None = Field(default=None)
     sensor_fault: bool | None = Field(default=None)
-    safety_status: Literal["SAFE", "CAUTION", "DANGER"] | None = Field(default=None, alias="status")
+    safety_status: Literal["SAFE", "CAUTION", "DANGER", "SENSOR_ERROR"] | None = Field(default=None, alias="status")
     buzzer_on: bool | None = Field(default=None)
     fan_on: bool | None = Field(default=None)
     led_state: str | None = Field(default=None, max_length=16)
     wifi_rssi: int | None = Field(default=None)
     uptime_ms: int | None = Field(default=None, ge=0)
     status_reason: str | None = Field(default=None, max_length=1000)
+    wifi_connected: bool | None = Field(default=None)
+    last_http_status: int | None = Field(default=None)
+    last_upload_error: str | None = Field(default=None, max_length=256)
+    last_failure_age_sec: int | None = Field(default=None)
+    upload_success_count: int | None = Field(default=None, ge=0)
+    upload_fail_count: int | None = Field(default=None, ge=0)
+    queue_depth: int | None = Field(default=None, ge=0)
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -103,6 +112,8 @@ class SensorReadingOut(BaseModel):
     rfid_online: bool | None = None
     worker_uid: str | None = None
     worker_present: bool | None = None
+    gas_sensors_valid: bool | None = None
+    water_sensors_valid: bool | None = None
     gas_danger: bool | None = None
     gas_warning: bool | None = None
     water_danger: bool | None = None
@@ -183,6 +194,14 @@ class HardwareDeviceOut(BaseModel):
     seconds_since_last_seen: float | None = None
     last_seen_at: datetime
     wifi_rssi: int | None = None
+    wifi_connected: bool | None = None
+    last_http_status: int | None = None
+    last_successful_upload_at: datetime | None = None
+    last_upload_failure_at: datetime | None = None
+    last_upload_error: str | None = None
+    upload_success_count: int | None = None
+    upload_fail_count: int | None = None
+    queue_depth: int | None = None
     uptime_ms: int | None = None
     firmware_version: str | None = None
     safety_status: str | None = None
@@ -204,6 +223,8 @@ class HardwareDeviceOut(BaseModel):
     buzzer_on: bool | None = None
     fan_on: bool | None = None
     led_state: str | None = None
+    gas_sensors_valid: bool | None = None
+    water_sensors_valid: bool | None = None
     gas_danger: bool | None = None
     water_danger: bool | None = None
     worker_emergency: bool | None = None

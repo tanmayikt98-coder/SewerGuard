@@ -1,16 +1,20 @@
 """SewerGuard Smart Sewer Entry and Worker Safety API."""
 
+import json
 import os
 from contextlib import asynccontextmanager
+from datetime import timedelta
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from database import Base, SessionLocal, engine, ensure_schema_compatible
-from models import Alert, DeviceState, SensorReading, Worker
+from models import Alert, DeviceState, HardwareDevice, SensorReading, Worker, utc_now
 from routes import alerts, devices, sensors, workers, simulator
 
 
@@ -67,6 +71,39 @@ app.include_router(simulator.router)
 @app.get("/", tags=["Health"])
 def root():
     return {"name": "SewerGuard API", "status": "online", "docs": "/docs"}
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    if request.method == "POST" and request.url.path.rstrip("/") == "/api/sensors":
+        try:
+            body_bytes = await request.body()
+            body = json.loads(body_bytes.decode("utf-8", errors="ignore"))
+            if isinstance(body, dict) and (body.get("data_source") == "hardware" or body.get("device_id")):
+                device_id = str(body.get("device_id") or "ESP32-SEWER-01").strip()[:64]
+                errs = exc.errors()
+                summary = "; ".join(
+                    f"{'.'.join(str(p) for p in e.get('loc', ()))}: {e.get('msg', 'invalid')}"
+                    for e in errs[:2]
+                )[:240]
+                now = utc_now()
+                with SessionLocal() as db:
+                    dev = db.scalar(select(HardwareDevice).where(HardwareDevice.device_id == device_id))
+                    if dev is None:
+                        dev = HardwareDevice(
+                            device_id=device_id,
+                            prev_safety_status="SAFE",
+                            last_seen_at=now - timedelta(hours=1),
+                        )
+                        db.add(dev)
+                    dev.last_http_status = 422
+                    dev.last_upload_failure_at = now
+                    dev.last_upload_error = f"HTTP 422: {summary or 'Payload validation failed'}"
+                    dev.upload_fail_count = (dev.upload_fail_count or 0) + 1
+                    db.commit()
+        except Exception:
+            pass
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(exc.errors())})
 
 
 @app.exception_handler(SQLAlchemyError)
