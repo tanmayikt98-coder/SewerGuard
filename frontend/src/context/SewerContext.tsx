@@ -25,6 +25,7 @@ import {
   type WorkerScanOut,
 } from '../services/api';
 import { soundFx } from '../utils/audioAlert';
+import { calculateWaterLevelPct, classifyWaterSensorState } from '../utils/waterLevel';
 
 const INITIAL_WORKERS: WorkerBadge[] = [];
 
@@ -119,6 +120,7 @@ interface SewerContextType {
   climate: AmbientClimate;
   workerMovement: WorkerMovement;
   rfidWorkers: WorkerBadge[];
+  workerScans: WorkerScanOut[];
   lastScan: {
     success: boolean;
     worker?: WorkerBadge;
@@ -205,6 +207,8 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     distanceCm: null,
     water1Cm: null,
     water2Cm: null,
+    water1Pct: null,
+    water2Pct: null,
     water1Online: null,
     water2Online: null,
     waterDepthCm: null,
@@ -240,6 +244,7 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   });
 
   const [rfidWorkers, setRfidWorkers] = useState<WorkerBadge[]>(INITIAL_WORKERS);
+  const [workerScans, setWorkerScans] = useState<WorkerScanOut[]>([]);
   const [lastScan, setLastScan] = useState<SewerContextType['lastScan']>(null);
 
   const [entryAuth, setEntryAuth] = useState<EntryAuthorization>({
@@ -398,40 +403,43 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     const ch4Raw = r.methane_raw ?? 0;
     const gasValid = r.gas_sensors_valid ?? (coRaw > 10 && ch4Raw > 10);
 
-    const co_status: HazardClassification = r.gas_danger
-      ? (coRaw >= 2000 || ch4Raw < 2000 ? 'DANGER' : 'SAFE')
-      : coRaw <= 10 || !gasValid
+    const co_status: HazardClassification = !gasValid || coRaw <= 10
       ? 'CAUTION'
-      : r.gas_warning && coRaw >= ch4Raw
-      ? 'CAUTION'
-      : coRaw >= 3000
+      : coRaw >= 3400
+      ? 'CRITICAL'
+      : coRaw >= 3000 || (r.gas_danger && coRaw >= 2000)
       ? 'DANGER'
-      : coRaw >= 2000
+      : coRaw >= 2000 || (r.gas_warning && coRaw >= ch4Raw)
       ? 'CAUTION'
       : 'SAFE';
-    const methane_status: HazardClassification = r.gas_danger
-      ? (ch4Raw >= 2000 || coRaw < 2000 ? 'DANGER' : 'SAFE')
-      : ch4Raw <= 10 || !gasValid
+    const methane_status: HazardClassification = !gasValid || ch4Raw <= 10
       ? 'CAUTION'
-      : r.gas_warning && ch4Raw >= coRaw
-      ? 'CAUTION'
-      : ch4Raw >= 3000
+      : ch4Raw >= 3400
+      ? 'CRITICAL'
+      : ch4Raw >= 3000 || (r.gas_danger && ch4Raw >= 2000)
       ? 'DANGER'
-      : ch4Raw >= 2000
-      ? 'CAUTION'
-      : 'SAFE';
-    const water_status: HazardClassification = r.water_danger
-      ? 'DANGER'
-      : r.water_warning || r.water_sensors_valid === false || r.water1_online === false || r.water2_online === false
+      : ch4Raw >= 2000 || (r.gas_warning && ch4Raw >= coRaw)
       ? 'CAUTION'
       : 'SAFE';
 
-    const overall: HazardClassification =
-      r.safety_status === 'SAFE' || r.safety_status === 'CAUTION' || r.safety_status === 'DANGER'
-        ? r.safety_status
-        : r.fall_detected || r.gas_danger || r.water_danger || r.worker_emergency
+    const w1Tier = classifyWaterSensorState(r.water1_cm, r.water1_online);
+    const w2Tier = classifyWaterSensorState(r.water2_cm, r.water2_online);
+    const water_status: HazardClassification =
+      w1Tier === 'CRITICAL' || w2Tier === 'CRITICAL'
+        ? 'CRITICAL'
+        : r.water_danger || w1Tier === 'DANGER' || w2Tier === 'DANGER'
         ? 'DANGER'
-        : r.gas_warning || r.water_warning || r.sensor_fault
+        : r.water_warning || w1Tier === 'CAUTION' || w2Tier === 'CAUTION' || w1Tier === 'OFFLINE' || w2Tier === 'OFFLINE'
+        ? 'CAUTION'
+        : 'SAFE';
+
+    const isCritText = Boolean(r.status_reason && r.status_reason.includes('CRITICAL'));
+    const overall: HazardClassification =
+      isCritText || r.fall_detected || r.worker_emergency || co_status === 'CRITICAL' || methane_status === 'CRITICAL' || water_status === 'CRITICAL'
+        ? 'CRITICAL'
+        : r.safety_status === 'DANGER' || r.gas_danger || r.water_danger
+        ? 'DANGER'
+        : r.safety_status === 'CAUTION' || r.gas_warning || r.water_warning || r.sensor_fault
         ? 'CAUTION'
         : 'SAFE';
 
@@ -446,12 +454,12 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     }
 
     return {
-      overall_status: overall,
+      overall_status: overall === 'CRITICAL' ? 'DANGER' : overall,
       h2s_status: 'SAFE',
-      co_status,
-      methane_status,
+      co_status: co_status === 'CRITICAL' ? 'DANGER' : co_status,
+      methane_status: methane_status === 'CRITICAL' ? 'DANGER' : methane_status,
       oxygen_status: 'SAFE',
-      water_status,
+      water_status: water_status === 'CRITICAL' ? 'DANGER' : water_status,
       summary_messages: msgs,
       disclaimer:
         'PROTOTYPE HARDWARE: MQ-7/MQ-4 report uncalibrated raw 12-bit ADC values (not certified ppm). Local safety runs independently on ESP32.',
@@ -512,8 +520,12 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
   const refreshAlertsAndHistory = useCallback(async (forceAll = false) => {
     try {
-      const backendAlerts = await apiService.getAlerts(60);
+      const [backendAlerts, scans] = await Promise.all([
+        apiService.getAlerts(60),
+        apiService.getWorkerScans(20).catch(() => [] as WorkerScanOut[]),
+      ]);
       setAlerts(mapBackendAlerts(backendAlerts));
+      setWorkerScans(scans);
     } catch {
       // Keep existing
     }
@@ -671,6 +683,8 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
             distanceCm: minDist,
             water1Cm: r.water1_cm ?? null,
             water2Cm: r.water2_cm ?? null,
+            water1Pct: calculateWaterLevelPct(r.water1_cm, r.water1_online),
+            water2Pct: calculateWaterLevelPct(r.water2_cm, r.water2_online),
             water1Online: r.water1_online ?? null,
             water2Online: r.water2_online ?? null,
             waterDepthCm: null,
@@ -800,6 +814,8 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
             distanceCm: null,
             water1Cm: null,
             water2Cm: null,
+            water1Pct: null,
+            water2Pct: null,
             water1Online: null,
             water2Online: null,
             waterDepthCm: null,
@@ -980,11 +996,14 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
       const depth = Math.round((reading.water_level ?? 18) * 10) / 10;
       const dist = Math.round(Math.max(10, 200 - depth) * 10) / 10;
+      const simPct = calculateWaterLevelPct(dist, true);
       const w: WaterLevel = {
         waterDepthCm: depth,
         distanceCm: dist,
         water1Cm: dist,
         water2Cm: dist,
+        water1Pct: simPct,
+        water2Pct: simPct,
         water1Online: true,
         water2Online: true,
         flowRateLps: 18.0,
@@ -1047,11 +1066,15 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         methaneMv: null,
         dataSource: 'SIMULATED',
       };
+      const simDist = Math.max(10, 200 - mockDepth);
+      const simPct = calculateWaterLevelPct(simDist, true);
       const w: WaterLevel = {
         waterDepthCm: mockDepth,
-        distanceCm: Math.max(10, 200 - mockDepth),
-        water1Cm: Math.max(10, 200 - mockDepth),
-        water2Cm: Math.max(10, 200 - mockDepth),
+        distanceCm: simDist,
+        water1Cm: simDist,
+        water2Cm: simDist,
+        water1Pct: simPct,
+        water2Pct: simPct,
         water1Online: true,
         water2Online: true,
         flowRateLps: 15.0,
@@ -1352,6 +1375,7 @@ export const SewerProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         climate,
         workerMovement,
         rfidWorkers,
+        workerScans,
         lastScan,
         entryAuth,
         fan,

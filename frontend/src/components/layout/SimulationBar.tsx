@@ -38,7 +38,7 @@ export const SimulationBar: React.FC = () => {
   } = useSewer();
 
   return (
-    <div className="bg-deep-graphite text-warm-ivory border-y border-bomb-beige/30 px-4 py-2.5 shadow-inner">
+    <div className="bg-deep-graphite text-warm-ivory border-y border-bomb-beige/30 px-4 sm:px-6 py-2.5 shadow-inner">
       <div className="max-w-7xl mx-auto space-y-2.5">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[11px] font-mono">
           <div className="flex items-center gap-2">
@@ -111,7 +111,7 @@ export const SimulationBar: React.FC = () => {
               <span className="text-[10px] text-warm-ivory/60 px-1.5 uppercase font-semibold">Generate:</span>
               <button
                 onClick={() => generateDemoReading('normal')}
-                className="px-2.5 py-1 rounded text-xs font-semibold bg-safe-green/20 hover:bg-safe-green/30 text-safe-green border border-safe-green/40 transition-all active:scale-95"
+                className="px-2.5 py-1 rounded text-xs font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-400/40 transition-all active:scale-95"
               >
                 Normal Demo
               </button>

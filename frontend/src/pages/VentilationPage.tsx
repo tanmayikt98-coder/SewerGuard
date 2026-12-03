@@ -190,28 +190,29 @@ export const VentilationPage: React.FC = () => {
         {/* Blower Health & Electrical Draw */}
         <div className="lg:col-span-5 bg-white rounded-2xl border border-bomb-beige/80 p-6 shadow-sm space-y-4">
           <h4 className="text-xs font-mono uppercase font-bold tracking-wider text-deep-graphite border-b border-bomb-beige/40 pb-2">
-            Blower Motor Telemetry & Filter Health
+            12V DC Relay &amp; Fan Hardware Specification
           </h4>
 
           <div className="space-y-3 font-mono text-xs">
             <div className="flex justify-between items-center bg-warm-ivory p-3 rounded-xl border border-bomb-beige/50">
-              <span className="text-deep-graphite/70">Motor Current Draw:</span>
-              <span className="font-bold text-deep-graphite">{(fan.powerWatts / 120).toFixed(2)} Amps (120V AC)</span>
+              <span className="text-deep-graphite/70">Supply Architecture:</span>
+              <span className="font-bold text-deep-graphite">12V DC 2A Adapter + LM2596</span>
             </div>
 
             <div className="flex justify-between items-center bg-warm-ivory p-3 rounded-xl border border-bomb-beige/50">
-              <span className="text-deep-graphite/70">Impeller Tachometer:</span>
-              <span className="font-bold text-cobalt">{fan.rpm} RPM</span>
+              <span className="text-deep-graphite/70">Relay Control Pin:</span>
+              <span className="font-bold text-cobalt">ESP32 GPIO 27 (Active-LOW)</span>
             </div>
 
             <div className="flex justify-between items-center bg-warm-ivory p-3 rounded-xl border border-bomb-beige/50">
-              <span className="text-deep-graphite/70">HEPA/Carbon Pre-Filter:</span>
-              <span className="font-bold text-safe-green">CLEAN (92% Flow Rate)</span>
+              <span className="text-deep-graphite/70">Physical Relay State:</span>
+              <span className={`font-bold ${fan.exhaustActive ? 'text-safe-green' : 'text-deep-graphite/70'}`}>
+                {fan.exhaustActive ? 'ENERGIZED (FAN ON)' : 'DE-ENERGIZED (FAN OFF)'}
+              </span>
             </div>
 
-            <div className="flex justify-between items-center bg-warm-ivory p-3 rounded-xl border border-bomb-beige/50">
-              <span className="text-deep-graphite/70">Duct Static Pressure:</span>
-              <span className="font-bold text-deep-graphite">1.8 in. w.g.</span>
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-900">
+              <strong>SAFETY NOTICE:</strong> The prototype 12V DC fan and relay module are NOT ATEX/IECEx explosion-proof certified for potentially explosive methane atmospheres.
             </div>
           </div>
         </div>

@@ -16,6 +16,8 @@ import { Badge } from '../components/common/Badge';
 export const WorkerRfidPage: React.FC = () => {
   const {
     rfidWorkers,
+    workerScans,
+    hardware,
     lastScan,
     triggerRfidScan,
     addWorkerBadge,
@@ -120,11 +122,14 @@ export const WorkerRfidPage: React.FC = () => {
       <div className="bg-gradient-to-r from-deep-graphite to-cobalt-900 text-warm-ivory rounded-2xl p-6 shadow-md border border-bomb-beige/40">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-white/10">
           <div>
-            <div className="flex items-center gap-2 mb-1">
+            <div className="flex flex-wrap items-center gap-2 mb-1">
               <span className="px-2 py-0.5 rounded bg-cobalt text-[10px] font-mono uppercase tracking-wider font-bold">
-                RC522 RFID Hardware Reader
+                MFRC522 RFID Hardware Reader
               </span>
-              <span className="text-xs font-mono text-bomb-beige">SPI Channel 0 // Pin SCK 18, MISO 19</span>
+              <Badge variant={hardware.deviceOnline && hardware.rfidOnline ? 'safe' : 'offline'} size="sm">
+                {hardware.deviceOnline && hardware.rfidOnline ? 'READER ONLINE' : 'READER OFFLINE'}
+              </Badge>
+              <span className="text-xs font-mono text-bomb-beige">SPI SS:5 RST:21 SCK:18 MISO:19 MOSI:23</span>
             </div>
             <h3 className="text-xl font-bold editorial-header text-white">
               Physical Manhole Collar Tap Simulator
@@ -185,7 +190,7 @@ export const WorkerRfidPage: React.FC = () => {
               </div>
               <div>
                 <div className="font-bold text-sm text-white">
-                  {lastScan.success ? 'RFID ACCESS GRANTED' : 'ACCESS DENIED - UNREGISTERED'}
+                  {lastScan.success ? 'ENTRY APPROVED — RFID ACCESS GRANTED' : 'ENTRY DENIED — UNREGISTERED CARD'}
                 </div>
                 <div className="text-warm-ivory/80 text-xs mt-0.5">{lastScan.message}</div>
               </div>
@@ -207,6 +212,61 @@ export const WorkerRfidPage: React.FC = () => {
                   <span>Timestamp: {lastScan.timestamp}</span>
                 </div>
               </div>
+          </div>
+        )}
+      </div>
+
+      {/* 2B. RECENT RFID ENTRY & ACCESS SCAN LOG */}
+      <div className="bg-white rounded-2xl border border-bomb-beige/80 p-6 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4 border-b border-bomb-beige/40 pb-3">
+          <div className="flex items-center gap-2">
+            <Clock className="w-5 h-5 text-cobalt" />
+            <h3 className="text-sm font-bold editorial-header uppercase tracking-wider text-deep-graphite">
+              RFID Entry &amp; Access Audit Log (GET /api/workers/scans)
+            </h3>
+          </div>
+          <span className="text-xs font-mono text-deep-graphite/55">
+            {workerScans.length} recent scan event(s)
+          </span>
+        </div>
+
+        {workerScans.length === 0 ? (
+          <div className="py-6 text-center text-xs font-mono text-deep-graphite/50 bg-warm-ivory/40 rounded-xl border border-bomb-beige/40">
+            No RFID card scan events recorded yet.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left font-mono text-xs">
+              <thead>
+                <tr className="border-b border-bomb-beige/60 text-deep-graphite/60 text-[11px] uppercase tracking-wider">
+                  <th className="py-2.5 px-3">Timestamp</th>
+                  <th className="py-2.5 px-3">Card UID</th>
+                  <th className="py-2.5 px-3">Worker Name</th>
+                  <th className="py-2.5 px-3">Authorization Decision</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-bomb-beige/40">
+                {workerScans.map((scan) => {
+                  const approved = scan.result === 'authorized';
+                  return (
+                    <tr key={scan.id} className="hover:bg-warm-ivory/50 transition-colors">
+                      <td className="py-2.5 px-3 text-deep-graphite/70 whitespace-nowrap">
+                        {new Date(scan.scanned_at).toLocaleString()}
+                      </td>
+                      <td className="py-2.5 px-3 font-bold text-deep-graphite">{scan.rfid_uid}</td>
+                      <td className="py-2.5 px-3 text-deep-graphite/85">
+                        {scan.worker_name || 'Unregistered / Unknown Card'}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <Badge variant={approved ? 'safe' : 'danger'} size="sm">
+                          {approved ? 'ENTRY APPROVED' : 'ENTRY DENIED'}
+                        </Badge>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </div>

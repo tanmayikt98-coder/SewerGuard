@@ -29,15 +29,15 @@ export const SettingsPage: React.FC = () => {
     const defaults = {
       coWarnThreshold: 35,
       coCritThreshold: 100,
-      methaneWarnThreshold: 10,
-      methaneCritThreshold: 20,
+      methaneWarnThreshold: 5000,
+      methaneCritThreshold: 10000,
       waterCritDistanceCm: 50,
       immobilityAlertTimeoutSec: 25,
       autoFanOnGasDanger: true,
       audioAlarmsEnabled: true,
       alarmVolume: 80,
-      mqttBrokerUrl: 'wss://broker.sewerguard.local:8883/mqtt',
-      esp32Status: 'CONNECTED' as const,
+      mqttBrokerUrl: backendState.baseUrl,
+      esp32Status: (backendState.deviceOnline ? 'CONNECTED' : 'DISCONNECTED') as 'CONNECTED' | 'DISCONNECTED',
       emergencyContact: '+1 (800) 555-SEWER',
     };
     setFormData(defaults);
@@ -121,7 +121,7 @@ export const SettingsPage: React.FC = () => {
 
             <div>
               <label className="block text-deep-graphite/70 mb-1 font-semibold">
-                CH4 Methane Warning (% LEL)
+                CH4 Methane Warning (Simulator ppm)
               </label>
               <input
                 type="number"
@@ -129,12 +129,12 @@ export const SettingsPage: React.FC = () => {
                 onChange={(e) => setFormData({ ...formData, methaneWarnThreshold: Number(e.target.value) })}
                 className="w-full px-3 py-2 rounded-xl border border-bomb-beige bg-warm-ivory text-deep-graphite focus:outline-none focus:border-cobalt"
               />
-              <span className="text-[10px] text-deep-graphite/50 mt-1 block">Flammable lower limit</span>
+              <span className="text-[10px] text-deep-graphite/50 mt-1 block">Demo default: 5000 ppm (10% LEL)</span>
             </div>
 
             <div>
               <label className="block text-deep-graphite/70 mb-1 font-semibold">
-                CH4 Critical Alarm (% LEL)
+                CH4 Critical Alarm (Simulator ppm)
               </label>
               <input
                 type="number"
@@ -142,7 +142,7 @@ export const SettingsPage: React.FC = () => {
                 onChange={(e) => setFormData({ ...formData, methaneCritThreshold: Number(e.target.value) })}
                 className="w-full px-3 py-2 rounded-xl border border-bomb-beige bg-warm-ivory text-deep-graphite focus:outline-none focus:border-cobalt"
               />
-              <span className="text-[10px] text-deep-graphite/50 mt-1 block">Immediate evacuation</span>
+              <span className="text-[10px] text-deep-graphite/50 mt-1 block">Demo default: 10000 ppm (20% LEL)</span>
             </div>
           </div>
         </div>

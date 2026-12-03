@@ -45,7 +45,7 @@ const AppContent: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-warm-ivory text-deep-graphite flex">
+    <div className="min-h-screen bg-warm-ivory text-deep-graphite flex overflow-x-hidden">
       {/* 1. Cobalt Blue Sidebar */}
       <Sidebar
         currentPage={currentPage}
@@ -55,8 +55,8 @@ const AppContent: React.FC = () => {
       />
 
       {/* 2. Main Workspace Layout */}
-      <div className="flex-1 lg:pl-72 flex flex-col min-w-0">
-        {/* Top Header */}
+      <div className="flex-1 lg:pl-64 flex flex-col min-w-0 w-full">
+        {/* Top Header (Static document flow so cards never scroll underneath it) */}
         <Header
           currentPage={currentPage}
           onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
@@ -66,7 +66,7 @@ const AppContent: React.FC = () => {
         <SimulationBar />
 
         {/* Dynamic Page Workspace Content */}
-        <main className="flex-1 p-4 md:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto min-w-0">
           {renderPage()}
         </main>
 

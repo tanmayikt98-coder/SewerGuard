@@ -27,7 +27,7 @@
 #define RFID_SCAN_ENDPOINT      "/api/workers/scan"
 
 #define DEVICE_ID               "ESP32-SEWER-01"
-#define FIRMWARE_VERSION        "2.4.1"
+#define FIRMWARE_VERSION        "2.5.0"
 
 // =====================================================================================
 // 2. VERIFIED GPIO PIN ASSIGNMENTS & HARDWARE POLARITY
@@ -39,20 +39,32 @@
 #define WATER1_TRIG             16      // JSN-SR04T #1 Trigger
 #define WATER1_ECHO             17      // JSN-SR04T #1 Echo (via 5V -> 3.3V divider)
 
-#define RFID_SS                 5       // MFRC522 SDA / SS
+#define RFID_SS                 5       // MFRC522 SDA / SS (3.3V logic)
 #define RFID_RST                21      // MFRC522 RST (Confirmed GPIO 21)
 #define RFID_SCK                18      // MFRC522 VSPI SCK
 #define RFID_MISO               19      // MFRC522 VSPI MISO
 #define RFID_MOSI               23      // MFRC522 VSPI MOSI
 
-#define RGB_RED_PIN             13      // RGB LED Red channel (Confirmed GPIO 13)
-#define RGB_GREEN_PIN           14      // RGB LED Green channel (Confirmed GPIO 14)
-#define RGB_BLUE_PIN            4       // RGB LED Blue channel (Confirmed GPIO 4)
+// Three-colour status LED configuration:
+// Set LED_MODE_DISCRETE = false for a 3-channel RGB LED (R=13, G=14, B=4).
+// Set LED_MODE_DISCRETE = true if using 3 separate discrete LEDs (Red=13, Yellow=14, Blue=4).
+#define LED_MODE_DISCRETE       false
+#define LED_DISCRETE_ACTIVE_HIGH true
+#define RGB_RED_PIN             13      // Red LED / RGB Red channel (Confirmed GPIO 13)
+#define RGB_GREEN_PIN           14      // Yellow LED (discrete) or RGB Green channel (GPIO 14)
+#define RGB_BLUE_PIN            4       // Blue SAFE LED / RGB Blue channel (Confirmed GPIO 4)
+#define LED_YELLOW_PIN          14      // Used when LED_MODE_DISCRETE == true
+#define LED_GREEN_PIN           -1      // Optional dedicated Green LED GPIO (-1 = not fitted)
 #define RGB_COMMON_ANODE        true    // true = Common-Anode (LOW=ON), false = Common-Cathode (HIGH=ON)
 #define RGB_PWM_FREQ_HZ         1000    // LEDC PWM frequency for balanced common-anode color mixing
 #define RGB_PWM_RES_BITS        8       // 8-bit duty cycle (0-255)
 #define RGB_YELLOW_RED_PWM      75      // Red duty for balanced YELLOW (prevents red overpowering green)
 #define RGB_YELLOW_GREEN_PWM    255     // Green duty for balanced YELLOW
+
+// Normal SAFE LED color:
+// true  = GREEN LED ON (only use when physical Green LED/channel is fitted)
+// false = BLUE LED ON as SAFE indicator (when Red/Yellow/Blue LEDs are fitted)
+#define SAFE_LED_GREEN          false
 
 #define BUZZER_PIN              32      // Active Buzzer (GPIO 32)
 #define BUZZER_ACTIVE_HIGH      true    // true = HIGH sounds buzzer
@@ -78,9 +90,6 @@
 #define ENABLE_WATER2_SENSOR    true
 #define ENABLE_MPU6050_SENSOR   true
 
-// Normal SAFE RGB color: true = GREEN (0,1,0), false = BLUE (0,0,1)
-#define SAFE_LED_GREEN          false
-
 // =====================================================================================
 // 3. WI-FI, HTTP & TRANSMISSION TIMING (NON-BLOCKING)
 // =====================================================================================
@@ -97,14 +106,22 @@
 #define RFID_PRESENCE_TIMEOUT_MS 0UL    // 0 = worker stays checked-in until cleared/next scan
 
 // =====================================================================================
-// 4. CONFIGURABLE SAFETY THRESHOLDS, HYSTERESIS & RECOVERY DELAYS
+// 4. CONFIGURABLE SAFETY THRESHOLDS, HYSTERESIS & CALIBRATION
 // =====================================================================================
 // IMPORTANT: MQ-7 and MQ-4 raw 12-bit ADC counts (0 - 4095) are NOT calibrated ppm
 // and are NOT safety-certified gas thresholds.
-#define CO_WARNING_RAW          2000
-#define CO_DANGER_RAW           3000
-#define METHANE_WARNING_RAW     2000
-#define METHANE_DANGER_RAW      3000
+// Keep MQ_CALIBRATED = false unless proper clean-air R0 + gas curve calibration is done.
+#define MQ_CALIBRATED           false
+#define MQ_PREHEAT_WARMUP_MS    60000UL // 60s initial MQ heater stabilization period
+#define MQ7_HAS_HEATER_CYCLE    false   // Standard 4-pin MQ-7 module has fixed 5V heater (no MOSFET switch)
+#define MQ7_HEATER_PIN          -1      // Only set if external transistor/MOSFET heater driver is wired
+
+#define CO_WARNING_RAW          2000    // CAUTION threshold (raw ADC)
+#define CO_DANGER_RAW           3000    // DANGER threshold (raw ADC)
+#define CO_CRITICAL_RAW         3400    // CRITICAL / EMERGENCY threshold (raw ADC)
+#define METHANE_WARNING_RAW     2000    // CAUTION threshold (raw ADC)
+#define METHANE_DANGER_RAW      3000    // DANGER threshold (raw ADC)
+#define METHANE_CRITICAL_RAW    3400    // CRITICAL / EMERGENCY threshold (raw ADC)
 
 // Hysteresis prevents relay/LED/buzzer chattering around threshold boundaries
 #define GAS_WARN_HYST_RAW       150     // Clears gas warning below (WARNING - 150)
@@ -115,8 +132,18 @@
 // V_sensor = V_adc * (R_top + R_bottom) / R_bottom (4.7k + 10k => 1.47f)
 #define MQ_VDIV_SCALE           1.47f
 
-// Dual JSN-SR04T Waterproof Ultrasonic Thresholds (Distance from top DOWN to water)
-// Smaller distance = higher water! Minimum physical blind zone of JSN-SR04T is ~20 cm.
+// Dual JSN-SR04T Waterproof Ultrasonic Calibration & Thresholds
+// Water level % = ((WATER_EMPTY_DISTANCE_CM - Current_distance_cm) / WATER_TANK_DEPTH_CM) * 100
+// IMPORTANT: JSN-SR04T ECHO is 5V logic and MUST use a voltage divider to <= 3.3V for ESP32 GPIO.
+// Physical minimum blind zone of JSN-SR04T is ~20 cm.
+#define WATER_EMPTY_DISTANCE_CM 200.0f  // Empty reference clearance from sensor to bottom (cm)
+#define WATER_TANK_DEPTH_CM     180.0f  // Usable water depth range above 20cm blind zone (cm)
+#define WATER_CAUTION_PCT       55.0f   // >= 55% => CAUTION (Water rising)
+#define WATER_DANGER_PCT        75.0f   // >= 75% => DANGER (High water level)
+#define WATER_CRITICAL_PCT      90.0f   // >= 90% => CRITICAL (Emergency water level)
+#define WATER_HYST_PCT          4.0f    // Percentage hysteresis to prevent relay/LED chatter
+
+// Direct clearance safety floors (guarding near JSN-SR04T 20cm blind zone)
 #define WATER_WARNING_CM        35.0f   // < 35 cm => HIGH WATER CAUTION
 #define WATER_DANGER_CM         23.0f   // < 23 cm => CRITICAL WATER DANGER
 #define WATER_HYST_CM           3.0f    // Clears warning >= 38 cm, danger >= 26 cm
@@ -128,6 +155,11 @@
 #define RECOVERY_STABLE_MS      3000UL  // Duration readings must stay safe before stepping down
 #define RELAY_MIN_DWELL_MS      2000UL  // Minimum delay before turning relay OFF after turning ON
 
-// Fan behavior configuration:
+// Fan & Buzzer Emergency Policy:
+// SAFETY WARNING: Standard 12V DC fans and open relay modules are NOT ATEX/IECEx
+// explosion-proof certified for potentially explosive methane atmospheres.
 #define FAN_ON_GAS_WARNING      true    // Pre-purge ventilation on gas caution
+#define FAN_ON_DANGER           true    // Activate ventilation fan on DANGER
+#define FAN_ON_CRITICAL         true    // Activate ventilation fan on CRITICAL / EMERGENCY
 #define FAN_ON_ALL_DANGER       false   // true = also run fan during non-gas DANGER (water/fall)
+#define BUZZER_ON_DANGER        true    // Sound buzzer on DANGER as well as CRITICAL

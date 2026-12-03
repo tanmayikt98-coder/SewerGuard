@@ -14,13 +14,16 @@ export const WorkerMovementPage: React.FC = () => {
   const {
     workerMovement,
     entryAuth,
+    hardware,
+    dataMode,
     toggleWorkerImmobility,
     triggerFallEvent,
     settings,
     activeSimulations,
   } = useSewer();
 
-  const isImmobile = !workerMovement.isMoving;
+  const isSensorOnline = dataMode === 'SIMULATOR' || Boolean(hardware.deviceOnline && workerMovement.mpuOnline);
+  const isImmobile = isSensorOnline && !workerMovement.isMoving;
   const timeoutLimit = settings.immobilityAlertTimeoutSec;
   const countdownRemaining = Math.max(0, timeoutLimit - workerMovement.immobileSeconds);
   const countdownProgressPct = Math.min(100, (workerMovement.immobileSeconds / timeoutLimit) * 100);
@@ -30,7 +33,9 @@ export const WorkerMovementPage: React.FC = () => {
       {/* 1. TOP MAN-DOWN POSTURE HERO */}
       <div
         className={`rounded-2xl border p-6 transition-all duration-300 shadow-sm ${
-          workerMovement.fallDetected
+          !isSensorOnline
+            ? 'bg-slate-50 border-slate-300 text-deep-graphite'
+            : workerMovement.fallDetected
             ? 'bg-emergency-red text-white border-emergency-red animate-pulse'
             : isImmobile && workerMovement.immobileSeconds > 15
             ? 'bg-amber-500/15 text-amber-900 border-amber-500/40'
@@ -41,7 +46,9 @@ export const WorkerMovementPage: React.FC = () => {
           <div className="flex items-start gap-4">
             <div
               className={`p-4 rounded-2xl ${
-                workerMovement.fallDetected
+                !isSensorOnline
+                  ? 'bg-slate-500 text-white'
+                  : workerMovement.fallDetected
                   ? 'bg-white text-emergency-red shadow-lg'
                   : isImmobile
                   ? 'bg-amber-500 text-white'
@@ -52,14 +59,16 @@ export const WorkerMovementPage: React.FC = () => {
             </div>
 
             <div>
-              <div className="flex items-center gap-2 mb-1">
+              <div className="flex flex-wrap items-center gap-2 mb-1">
                 <span className="text-xs font-mono uppercase tracking-widest opacity-75">
-                  MPU-6050 6-DOF INERTIAL MEASUREMENT UNIT
+                  MPU-6050 6-DOF INERTIAL MEASUREMENT UNIT (I2C SDA:33 SCL:22)
                 </span>
                 <Badge
                   variant={
-                    workerMovement.fallDetected
-                      ? 'danger'
+                    !isSensorOnline
+                      ? 'offline'
+                      : workerMovement.fallDetected
+                      ? 'critical'
                       : isImmobile && workerMovement.immobileSeconds > 15
                       ? 'warning'
                       : 'safe'
@@ -67,7 +76,9 @@ export const WorkerMovementPage: React.FC = () => {
                   size="sm"
                   dot
                 >
-                  {workerMovement.fallDetected
+                  {!isSensorOnline
+                    ? 'SENSOR OFFLINE'
+                    : workerMovement.fallDetected
                     ? 'MAN-DOWN FALL CRITICAL'
                     : isImmobile
                     ? `STATIONARY (${workerMovement.immobileSeconds}s)`
@@ -76,11 +87,15 @@ export const WorkerMovementPage: React.FC = () => {
               </div>
 
               <h2 className="text-2xl lg:text-3xl font-extrabold editorial-header tracking-tight">
-                Entrant Biotelemetry & Physical Motion Envelope
+                Entrant Biotelemetry &amp; Physical Motion Envelope
               </h2>
 
               <p className="text-xs font-mono opacity-80 mt-1 max-w-xl">
-                Worker: {entryAuth.authorizedWorker?.name || 'Marcus Vance'} // Continuous dead-reckoning & sudden deceleration impact sensing.
+                Worker:{' '}
+                {hardware.workerPresent && hardware.workerUid && hardware.workerUid !== 'NONE'
+                  ? `${entryAuth.authorizedWorker?.name || 'Authorized Entrant'} (${hardware.workerUid})`
+                  : entryAuth.authorizedWorker?.name || 'No Worker Checked In'}{' '}
+                // {!isSensorOnline ? 'MPU6050 OFFLINE — disconnected IMU never classified as normal movement.' : 'Continuous 20 Hz IMU impact & posture sensing.'}
               </p>
             </div>
           </div>
@@ -206,7 +221,7 @@ export const WorkerMovementPage: React.FC = () => {
                 Tri-Axial Inertial Telemetry (MPU6050)
               </h3>
             </div>
-            <span className="text-xs font-mono text-deep-graphite/50">I2C 0x68 @ 400kHz</span>
+            <span className="text-xs font-mono text-deep-graphite/50">I2C SDA:33 SCL:22 @ 100kHz</span>
           </div>
 
           <div className="grid grid-cols-3 gap-3 text-xs font-mono">

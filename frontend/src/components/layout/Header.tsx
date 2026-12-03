@@ -93,28 +93,30 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onToggleSidebar }) 
   const meta = PAGE_TITLES[currentPage];
 
   return (
-    <header className="sticky top-0 z-30 bg-warm-ivory border-b border-bomb-beige/60 px-6 py-4 shadow-sm backdrop-blur-sm">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
+    <header className="relative z-20 bg-warm-ivory border-b border-bomb-beige/70 px-4 sm:px-6 py-3.5 shadow-sm">
+      <div className="max-w-7xl mx-auto flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        {/* Left: Mobile Menu + Title + Source Badges */}
+        <div className="flex items-start sm:items-center gap-3 min-w-0">
           <button
             onClick={onToggleSidebar}
-            className="lg:hidden p-2 rounded-xl bg-white border border-bomb-beige text-deep-graphite hover:bg-bomb-beige/30 transition-colors"
+            aria-label="Open navigation menu"
+            className="lg:hidden p-2 rounded-xl bg-white border border-bomb-beige text-deep-graphite hover:bg-bomb-beige/30 transition-colors shrink-0"
           >
             <Menu className="w-5 h-5" />
           </button>
 
-          <div>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-2xl font-bold editorial-header tracking-tight text-deep-graphite">
+              <h2 className="text-lg sm:text-xl lg:text-2xl font-bold editorial-header tracking-tight text-deep-graphite">
                 {meta.title}
               </h2>
               <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono border font-bold ${
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono border font-bold shrink-0 ${
                   dataMode === 'SIMULATOR'
                     ? 'bg-amber-500/15 text-amber-800 border-amber-500/40'
                     : dataMode === 'HARDWARE_LIVE'
                     ? 'bg-safe-green/15 text-safe-green border-safe-green/40'
-                    : 'bg-emergency-red/10 text-emergency-red border-emergency-red/30'
+                    : 'bg-slate-100 text-slate-600 border-slate-300'
                 }`}
               >
                 <Radio className={`w-3 h-3 ${dataMode === 'HARDWARE_LIVE' ? 'animate-pulse' : ''}`} />
@@ -125,23 +127,24 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onToggleSidebar }) 
                   : 'DEVICE OFFLINE'}
               </span>
               {dataMode === 'HARDWARE_LIVE' && hardware.sensorFault && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono border font-bold bg-amber-500/15 text-amber-800 border-amber-500/40">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono border font-bold bg-amber-500/15 text-amber-800 border-amber-500/40 shrink-0">
                   <AlertTriangle className="w-3 h-3" />
-                  SENSOR ERROR
+                  SENSOR FAULT
                 </span>
               )}
             </div>
-            <p className="text-xs font-mono text-deep-graphite/60 mt-0.5">{meta.subtitle}</p>
+            <p className="text-xs font-mono text-deep-graphite/65 mt-0.5 leading-snug">{meta.subtitle}</p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 self-end md:self-center">
+        {/* Right: Status Pills & Actions */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {/* ESP32 Device Status Pill */}
           <div
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-mono transition-all ${
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-mono transition-all ${
               backendState.deviceOnline
                 ? 'bg-safe-green/10 border-safe-green/40 text-safe-green'
-                : 'bg-emergency-red/10 border-emergency-red/40 text-emergency-red'
+                : 'bg-slate-100 border-slate-300 text-slate-600'
             }`}
             title={
               backendState.deviceLastSeenAt
@@ -149,18 +152,18 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onToggleSidebar }) 
                 : 'No ESP32 heartbeat received yet'
             }
           >
-            <Cpu className="w-3.5 h-3.5" />
-            <span className="font-bold">
-              {backendState.deviceOnline ? 'DEVICE ONLINE' : 'DEVICE OFFLINE'}
+            <Cpu className="w-3.5 h-3.5 shrink-0" />
+            <span className="font-bold whitespace-nowrap">
+              {backendState.deviceOnline ? 'ESP32 ONLINE' : 'ESP32 OFFLINE'}
             </span>
           </div>
 
           {/* Backend Connection Status Pill */}
           <div
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-mono transition-all ${
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-mono transition-all ${
               backendState.connected
                 ? 'bg-safe-green/10 border-safe-green/40 text-safe-green'
-                : 'bg-emergency-red/10 border-emergency-red/40 text-emergency-red animate-pulse'
+                : 'bg-slate-100 border-slate-300 text-slate-600'
             }`}
             title={
               backendState.connected
@@ -168,13 +171,14 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onToggleSidebar }) 
                 : `Backend offline or error: ${backendState.error || 'Cannot reach ' + backendState.baseUrl}`
             }
           >
-            <Server className="w-3.5 h-3.5" />
-            <span className="font-bold">
-              {backendState.connected ? 'API: ONLINE' : 'API: OFFLINE'}
+            <Server className="w-3.5 h-3.5 shrink-0" />
+            <span className="font-bold whitespace-nowrap">
+              {backendState.connected ? 'API ONLINE' : 'API OFFLINE'}
             </span>
             <button
               onClick={() => syncWithBackend()}
-              className="ml-1 hover:rotate-180 transition-transform duration-300"
+              aria-label="Refresh backend status"
+              className="ml-0.5 hover:rotate-180 transition-transform duration-300"
               title="Manual refresh from backend"
             >
               <RefreshCw className={`w-3 h-3 ${backendState.loading ? 'animate-spin' : ''}`} />
@@ -182,31 +186,30 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onToggleSidebar }) 
           </div>
 
           {/* Solenoid Lock Status Badge */}
-          <div className="hidden xl:flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-bomb-beige bg-white text-xs font-mono">
+          <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-bomb-beige bg-white text-[11px] font-mono">
             {entryAuth.coverSolenoidLocked ? (
               <>
-                <Lock className="w-3.5 h-3.5 text-emergency-red" />
-                <span className="text-deep-graphite font-semibold">LOCKED</span>
+                <Lock className="w-3.5 h-3.5 text-emergency-red shrink-0" />
+                <span className="text-deep-graphite font-semibold whitespace-nowrap">LOCKED</span>
               </>
             ) : (
               <>
-                <Unlock className="w-3.5 h-3.5 text-safe-green" />
-                <span className="text-deep-graphite font-semibold">OPEN</span>
+                <Unlock className="w-3.5 h-3.5 text-safe-green shrink-0" />
+                <span className="text-deep-graphite font-semibold whitespace-nowrap">OPEN</span>
               </>
             )}
           </div>
 
           {/* Clock Display */}
-          <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-bomb-beige bg-white font-mono text-xs text-deep-graphite shadow-sm">
-            <Clock className="w-3.5 h-3.5 text-cobalt" />
+          <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-bomb-beige bg-white font-mono text-[11px] text-deep-graphite shadow-sm">
+            <Clock className="w-3.5 h-3.5 text-cobalt shrink-0" />
             <span className="font-bold tracking-wider">{time || '12:00:00'}</span>
           </div>
 
           {/* Audio Alarm Mute Toggle */}
           <button
-            onClick={() =>
-              updateSettings({ audioAlarmsEnabled: !settings.audioAlarmsEnabled })
-            }
+            onClick={() => updateSettings({ audioAlarmsEnabled: !settings.audioAlarmsEnabled })}
+            aria-label={settings.audioAlarmsEnabled ? 'Mute audio alarms' : 'Enable audio alarms'}
             className={`p-2 rounded-xl border transition-all ${
               settings.audioAlarmsEnabled
                 ? 'bg-white border-bomb-beige text-deep-graphite hover:bg-bomb-beige/30'
@@ -224,9 +227,9 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onToggleSidebar }) 
           {/* Master SOS Trigger Button */}
           <button
             onClick={() => triggerEmergencyAlert()}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emergency-red hover:bg-emergency-red-dark text-white font-mono text-xs font-bold shadow-md shadow-emergency-red/20 active:scale-95 transition-all"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emergency-red hover:bg-emergency-red-dark text-white font-mono text-[11px] font-bold shadow-md shadow-emergency-red/20 active:scale-95 transition-all whitespace-nowrap"
           >
-            <AlertTriangle className="w-3.5 h-3.5 text-white animate-bounce" />
+            <AlertTriangle className="w-3.5 h-3.5 text-white" />
             <span>SOS EVACUATE</span>
           </button>
         </div>

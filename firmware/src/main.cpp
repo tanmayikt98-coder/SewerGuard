@@ -71,6 +71,14 @@
   #define RGB_OFF         LOW
 #endif
 
+#if LED_DISCRETE_ACTIVE_HIGH
+  #define LED_DISC_ON     HIGH
+  #define LED_DISC_OFF    LOW
+#else
+  #define LED_DISC_ON     LOW
+  #define LED_DISC_OFF    HIGH
+#endif
+
 #if BUZZER_ACTIVE_HIGH
   #define BUZZER_ON       HIGH
   #define BUZZER_OFF      LOW
@@ -127,13 +135,32 @@ enum UltrasonicDiagStatus {
     US_DISABLED = 5
 };
 
+#define US_FILTER_WINDOW 5
+
 struct UltrasonicSensor {
     float distanceCm;
+    float waterLevelPct;
+    float samples[US_FILTER_WINDOW];
+    uint8_t sampleCount;
+    uint8_t sampleIdx;
     unsigned long lastPulseUs;
     UltrasonicDiagStatus lastDiag;
     bool isOnline;
     uint8_t failStreak;
     uint8_t validStreak;
+};
+
+struct GasChannelFilter {
+    bool initialized;
+    float emaRaw;
+    float emaMv;
+};
+
+enum SafetyTier {
+    TIER_SAFE = 0,
+    TIER_CAUTION = 1,
+    TIER_DANGER = 2,
+    TIER_CRITICAL = 3
 };
 
 enum FallState {
@@ -162,6 +189,8 @@ struct TelemetryPacket {
     int methaneMv;
     float water1Cm;
     float water2Cm;
+    float water1Pct;
+    float water2Pct;
     bool water1Online;
     bool water2Online;
     bool mpuOnline;
@@ -184,9 +213,12 @@ struct TelemetryPacket {
     bool waterDanger;
     bool waterWarning;
     bool workerEmergency;
+    bool criticalEmergency;
     bool sensorFault;
     bool buzzerOn;
     bool fanOn;
+    bool mqPreheating;
+    bool mqCalibrated;
     unsigned long uptimeMs;
 };
 
@@ -204,21 +236,24 @@ int coSensorMv = 0;
 int methaneRaw = 0;
 int methaneMv = 0;
 int methaneSensorMv = 0;
+GasChannelFilter coFilter = {false, 0.0f, 0.0f};
+GasChannelFilter ch4Filter = {false, 0.0f, 0.0f};
 bool coFault = false;
 bool methaneFault = false;
 bool gasSensorsValid = false;
+bool mqPreheatComplete = false;
 
 // Ultrasonic Sensor States
-UltrasonicSensor water1State = {-1.0f, 0, US_ERR_TIMEOUT, false, 0, 0};
-UltrasonicSensor water2State = {-1.0f, 0, US_ERR_TIMEOUT, false, 0, 0};
+UltrasonicSensor water1State = {-1.0f, -1.0f, {0}, 0, 0, 0, US_ERR_TIMEOUT, false, 0, 0};
+UltrasonicSensor water2State = {-1.0f, -1.0f, {0}, 0, 0, 0, US_ERR_TIMEOUT, false, 0, 0};
 bool waterSensorsValid = false;
 
 // IMU Readings & Identity
-float accelX = 0.0f, accelY = 0.0f, accelZ = 9.8f;
+float accelX = 0.0f, accelY = 0.0f, accelZ = 0.0f;
 float gyroX = 0.0f, gyroY = 0.0f, gyroZ = 0.0f;
-float accelMagnitude = 9.8f;
+float accelMagnitude = 0.0f;
 float gyroMagnitude = 0.0f;
-float mpuTemperature = 25.0f;
+float mpuTemperature = 0.0f;
 
 bool mpuOnline = false;
 uint8_t mpuDetectedAddress = 0x68;
@@ -233,8 +268,17 @@ byte rfidVersion = 0x00;
 String workerUID = "NONE";
 bool workerPresent = false;
 String lastScannedUid = "";
+String rfidAuthState = "IDLE"; // IDLE, CHECKING, APPROVED, DENIED, OFFLINE_PENDING
+String rfidWorkerName = "";
 unsigned long lastRfidScanMs = 0;
 unsigned long lastRfidRetryMs = 0;
+
+// Thread-safe pending RFID result from Core 0 -> Core 1
+volatile bool pendingRfidResultReady = false;
+volatile bool pendingRfidAuthorized = false;
+char pendingRfidUid[32] = "";
+char pendingRfidName[64] = "";
+char pendingRfidStatusText[32] = "";
 
 // Emergency & Fall States
 bool fallDetected = false;
@@ -245,37 +289,49 @@ unsigned long impactTimestamp = 0;
 // Hysteresis & Recovery Latches
 bool coWarnLatched = false;
 bool coDangerLatched = false;
+bool coCritLatched = false;
 bool ch4WarnLatched = false;
 bool ch4DangerLatched = false;
+bool ch4CritLatched = false;
 bool w1WarnLatched = false;
 bool w1DangerLatched = false;
+bool w1CritLatched = false;
 bool w2WarnLatched = false;
 bool w2DangerLatched = false;
+bool w2CritLatched = false;
 
 unsigned long coWarnClearSinceMs = 0;
 unsigned long coDangerClearSinceMs = 0;
+unsigned long coCritClearSinceMs = 0;
 unsigned long ch4WarnClearSinceMs = 0;
 unsigned long ch4DangerClearSinceMs = 0;
+unsigned long ch4CritClearSinceMs = 0;
 unsigned long w1WarnClearSinceMs = 0;
 unsigned long w1DangerClearSinceMs = 0;
+unsigned long w1CritClearSinceMs = 0;
 unsigned long w2WarnClearSinceMs = 0;
 unsigned long w2DangerClearSinceMs = 0;
+unsigned long w2CritClearSinceMs = 0;
 unsigned long lastDangerTriggerMs = 0;
 
 // Evaluated Safety Flags & Actuator States
 bool gasDanger = false;
 bool gasWarning = false;
+bool gasCritical = false;
 bool waterDanger = false;
 bool waterWarning = false;
+bool waterCritical = false;
+bool criticalEmergency = false;
 bool sensorFault = false;
 bool buzzerOn = false;
 bool fanOn = false;
 unsigned long lastRelayOnMs = 0;
-String ledState = "BLUE";
+SafetyTier currentSafetyTier = TIER_SAFE;
+String ledState = SAFE_LED_GREEN ? "GREEN" : "BLUE";
 String systemStatus = "SAFE";
 String statusReason = "Booting hardware sensors";
 
-// Manual Serial Test Overrides (Optional testing only; safety DANGER overrides off states)
+// Manual Serial Test Overrides (Optional testing only; safety DANGER/CRITICAL overrides off states)
 bool manualFanTest = false;
 ManualBuzzerOverride manualBuzzerTest = BUZ_AUTO;
 
@@ -324,12 +380,20 @@ volatile uint8_t lastWifiDiscReason = 0;
 volatile bool wifiDiscEventPending = false;
 bool i2cBusReady = false;
 
+volatile int diagScanCount = -99;
+volatile int diagApFound = 0;
+volatile int diagTrimFound = 0;
+volatile int diagApCh = 0;
+volatile int32_t diagApRssi = -999;
+char diagApAuth[20] = "NONE";
+
 // =====================================================================================
 // 5. FUNCTION DECLARATIONS
 // =====================================================================================
 void initRGB();
 void setRGBPwm(uint8_t red, uint8_t green, uint8_t blue);
 void setRGB(bool red, bool green, bool blue);
+void setSafetyLedOutput(SafetyTier tier);
 void setFanOutput(bool on, bool bypassDwell = false);
 void setBuzzerOutput(bool on);
 
@@ -345,12 +409,14 @@ void resetAllAlarms();
 
 void initializeRFID();
 void checkRFID();
+void processPendingRfidResult();
 
 float readJsnSr04t(uint8_t trigPin, uint8_t echoPin, unsigned long &outDurationUs, UltrasonicDiagStatus &outDiag);
+float computeWaterLevelPct(float distanceCm);
 void updateUltrasonicSensor(UltrasonicSensor &sensor, uint8_t trigPin, uint8_t echoPin);
 const char* getUltrasonicDiagText(UltrasonicDiagStatus diag);
 
-void readGasChannel(uint8_t pin, int &outRaw, int &outMv, int &outSensorMv, uint8_t samples = 10);
+void readGasChannel(uint8_t pin, GasChannelFilter &filter, int &outRaw, int &outMv, int &outSensorMv, uint8_t samples = 12);
 void updateHysteresisLatches(unsigned long now);
 void evaluateSystemStatus();
 void controlOutputs();
@@ -372,6 +438,19 @@ void runDiagnosticRFID();
 // 6. LOW-LEVEL HARDWARE ACTUATOR HELPERS
 // =====================================================================================
 void initRGB() {
+    #if LED_MODE_DISCRETE
+    pinMode(LED_RED_PIN, OUTPUT);
+    pinMode(LED_YELLOW_PIN, OUTPUT);
+    pinMode(LED_BLUE_PIN, OUTPUT);
+    digitalWrite(LED_RED_PIN, LED_DISC_OFF);
+    digitalWrite(LED_YELLOW_PIN, LED_DISC_OFF);
+    digitalWrite(LED_BLUE_PIN, LED_DISC_OFF);
+    if (LED_GREEN_PIN >= 0) {
+        pinMode(LED_GREEN_PIN, OUTPUT);
+        digitalWrite(LED_GREEN_PIN, LED_DISC_OFF);
+    }
+    digitalWrite(SAFE_LED_GREEN && LED_GREEN_PIN >= 0 ? LED_GREEN_PIN : LED_BLUE_PIN, LED_DISC_ON);
+    #else
     pinMode(RGB_RED_PIN, OUTPUT);
     pinMode(RGB_GREEN_PIN, OUTPUT);
     pinMode(RGB_BLUE_PIN, OUTPUT);
@@ -382,20 +461,69 @@ void initRGB() {
     ledcAttach(RGB_RED_PIN, RGB_PWM_FREQ_HZ, RGB_PWM_RES_BITS);
     ledcAttach(RGB_GREEN_PIN, RGB_PWM_FREQ_HZ, RGB_PWM_RES_BITS);
     ledcAttach(RGB_BLUE_PIN, RGB_PWM_FREQ_HZ, RGB_PWM_RES_BITS);
-    setRGBPwm(0, 0, 255); // Brief BLUE boot indication
+    setRGBPwm(0, SAFE_LED_GREEN ? 255 : 0, SAFE_LED_GREEN ? 0 : 255);
+    #endif
 }
 
 void setRGBPwm(uint8_t red, uint8_t green, uint8_t blue) {
+    #if !LED_MODE_DISCRETE
     uint8_t rDuty = RGB_COMMON_ANODE ? (uint8_t)(255 - red) : red;
     uint8_t gDuty = RGB_COMMON_ANODE ? (uint8_t)(255 - green) : green;
     uint8_t bDuty = RGB_COMMON_ANODE ? (uint8_t)(255 - blue) : blue;
     ledcWrite(RGB_RED_PIN, rDuty);
     ledcWrite(RGB_GREEN_PIN, gDuty);
     ledcWrite(RGB_BLUE_PIN, bDuty);
+    #else
+    (void)red; (void)green; (void)blue;
+    #endif
 }
 
 void setRGB(bool red, bool green, bool blue) {
     setRGBPwm(red ? 255 : 0, green ? 255 : 0, blue ? 255 : 0);
+}
+
+void setSafetyLedOutput(SafetyTier tier) {
+    #if LED_MODE_DISCRETE
+    // Strictly one discrete status LED active at a time
+    digitalWrite(LED_RED_PIN, LED_DISC_OFF);
+    digitalWrite(LED_YELLOW_PIN, LED_DISC_OFF);
+    digitalWrite(LED_BLUE_PIN, LED_DISC_OFF);
+    if (LED_GREEN_PIN >= 0) {
+        digitalWrite(LED_GREEN_PIN, LED_DISC_OFF);
+    }
+
+    if (tier == TIER_CRITICAL || tier == TIER_DANGER) {
+        digitalWrite(LED_RED_PIN, LED_DISC_ON);
+        ledState = "RED";
+    } else if (tier == TIER_CAUTION) {
+        digitalWrite(LED_YELLOW_PIN, LED_DISC_ON);
+        ledState = "YELLOW";
+    } else {
+        if (SAFE_LED_GREEN && LED_GREEN_PIN >= 0) {
+            digitalWrite(LED_GREEN_PIN, LED_DISC_ON);
+            ledState = "GREEN";
+        } else {
+            digitalWrite(LED_BLUE_PIN, LED_DISC_ON);
+            ledState = "BLUE";
+        }
+    }
+    #else
+    if (tier == TIER_CRITICAL || tier == TIER_DANGER) {
+        setRGBPwm(255, 0, 0);
+        ledState = "RED";
+    } else if (tier == TIER_CAUTION) {
+        setRGBPwm(RGB_YELLOW_RED_PWM, RGB_YELLOW_GREEN_PWM, 0);
+        ledState = "YELLOW";
+    } else {
+        #if SAFE_LED_GREEN
+        setRGBPwm(0, 255, 0);
+        ledState = "GREEN";
+        #else
+        setRGBPwm(0, 0, 255);
+        ledState = "BLUE";
+        #endif
+    }
+    #endif
 }
 
 void setFanOutput(bool on, bool bypassDwell) {
@@ -449,14 +577,16 @@ void setup() {
     Serial.println(F("===================================================="));
 
     // Configure Output Pins First into Safe Initial State
-    initRGB();
+    // Pre-write inactive levels BEFORE pinMode(OUTPUT) to prevent active-LOW relay boot glitch.
+    digitalWrite(BUZZER_PIN, BUZZER_OFF);
+    digitalWrite(RELAY_PIN, RELAY_INACTIVE);
     pinMode(BUZZER_PIN, OUTPUT);
     pinMode(RELAY_PIN, OUTPUT);
-
     digitalWrite(BUZZER_PIN, BUZZER_OFF);
     digitalWrite(RELAY_PIN, RELAY_INACTIVE);
     buzzerOn = false;
     fanOn = false;
+    initRGB();
 
     if (EMERGENCY_BTN_PIN >= 0) {
         pinMode(EMERGENCY_BTN_PIN, INPUT_PULLUP);
@@ -497,20 +627,33 @@ void setup() {
 
     // Print Verified Pin Map
     Serial.println(F("SEWERGUARD READY - HARDWARE PIN MAP:"));
+    #if LED_MODE_DISCRETE
+    Serial.print(F("  Status LEDs (Discrete ")); Serial.print(LED_DISCRETE_ACTIVE_HIGH ? F("Active HIGH") : F("Active LOW"));
+    Serial.print(F("): RED=")); Serial.print(LED_RED_PIN);
+    Serial.print(F(" YELLOW=")); Serial.print(LED_YELLOW_PIN);
+    Serial.print(F(" BLUE=")); Serial.println(LED_BLUE_PIN);
+    #else
     Serial.print(F("  RGB LED (")); Serial.print(RGB_COMMON_ANODE ? F("Common Anode") : F("Common Cathode"));
     Serial.print(F("): R=")); Serial.print(RGB_RED_PIN);
     Serial.print(F(" G=")); Serial.print(RGB_GREEN_PIN);
     Serial.print(F(" B=")); Serial.println(RGB_BLUE_PIN);
+    #endif
+    Serial.print(F("  SAFE Indicator : ")); Serial.println(SAFE_LED_GREEN ? F("GREEN") : F("BLUE (No green LED fitted)"));
     Serial.print(F("  Relay (")); Serial.print(RELAY_ACTIVE_LOW ? F("Active LOW") : F("Active HIGH"));
     Serial.print(F(") : GPIO ")); Serial.println(RELAY_PIN);
+    Serial.println(F("  FAN SAFETY NOTE: Standard 12V DC fan is NOT certified for explosive methane zones."));
     Serial.print(F("  Buzzer         : GPIO ")); Serial.println(BUZZER_PIN);
     Serial.print(F("  MQ-7 / MQ-4    : GPIO ")); Serial.print(MQ7_PIN); Serial.print(F(" / GPIO ")); Serial.println(MQ4_PIN);
+    Serial.print(F("  MQ Calibration : ")); Serial.print(MQ_CALIBRATED ? F("CALIBRATED") : F("UNCALIBRATED (Raw ADC)"));
+    Serial.print(F(" | Preheat=")); Serial.print(MQ_PREHEAT_WARMUP_MS / 1000UL); Serial.println(F("s"));
     Serial.print(F("  Water 1        : TRIG ")); Serial.print(WATER1_TRIG); Serial.print(F(" / ECHO ")); Serial.println(WATER1_ECHO);
     #if ENABLE_WATER2_SENSOR
     Serial.print(F("  Water 2        : TRIG ")); Serial.print(WATER2_TRIG); Serial.print(F(" / ECHO ")); Serial.println(WATER2_ECHO);
     #else
     Serial.println(F("  Water 2        : DISABLED in wifi_config.h"));
     #endif
+    Serial.print(F("  Water Cal      : Empty=")); Serial.print(WATER_EMPTY_DISTANCE_CM, 0);
+    Serial.print(F("cm | Depth=")); Serial.print(WATER_TANK_DEPTH_CM, 0); Serial.println(F("cm"));
     Serial.print(F("  RFID MFRC522   : SS=")); Serial.print(RFID_SS);
     Serial.print(F(" RST=")); Serial.print(RFID_RST);
     Serial.print(F(" SCK=")); Serial.print(RFID_SCK);
@@ -540,12 +683,13 @@ void setup() {
     #else
     water2State.isOnline = false;
     water2State.distanceCm = -1.0f;
+    water2State.waterLevelPct = -1.0f;
     water2State.lastDiag = US_DISABLED;
     #endif
 
     // Initial Gas & Safety Evaluation Immediately After Boot
-    readGasChannel(MQ7_PIN, coRaw, coMv, coSensorMv, 10);
-    readGasChannel(MQ4_PIN, methaneRaw, methaneMv, methaneSensorMv, 10);
+    readGasChannel(MQ7_PIN, coFilter, coRaw, coMv, coSensorMv, 12);
+    readGasChannel(MQ4_PIN, ch4Filter, methaneRaw, methaneMv, methaneSensorMv, 12);
     evaluateSystemStatus();
     controlOutputs();
     printHardwareDiagnostics();
@@ -558,7 +702,7 @@ void setup() {
         xTaskCreatePinnedToCore(
             networkTask,
             "SewerNetTask",
-            12288,
+            16384,
             nullptr,
             1,
             nullptr,
@@ -591,14 +735,15 @@ void loop() {
 
     unsigned long currentMillis = millis();
 
-    // 1. Non-blocking Serial Monitor Input Handler
+    // 1. Non-blocking Serial Monitor Input Handler & Async RFID Auth Result Handler
     handleSerialCommands();
+    processPendingRfidResult();
 
     // 2. Optional Physical Emergency Pushbutton (Active-LOW if wired)
     if (EMERGENCY_BTN_PIN >= 0 && digitalRead(EMERGENCY_BTN_PIN) == LOW) {
         if (!manualEmergencyActive) {
             manualEmergencyActive = true;
-            Serial.println(F("[EMERGENCY] Physical SOS button pressed! Triggering DANGER."));
+            Serial.println(F("[EMERGENCY] Physical SOS button pressed! Triggering CRITICAL."));
             evaluateSystemStatus();
             controlOutputs();
             enqueueTelemetry();
@@ -610,6 +755,7 @@ void loop() {
     if (workerPresent && (currentMillis - lastRfidScanMs >= RFID_PRESENCE_TIMEOUT_MS)) {
         workerPresent = false;
         workerUID = "NONE";
+        rfidAuthState = "IDLE";
         Serial.println(F("[RFID] Worker presence session timed out -> NONE."));
     }
     #endif
@@ -647,8 +793,8 @@ void loop() {
     if (!waitingForUltrasonic2 && (currentMillis - lastSampleTime >= SENSOR_SAMPLE_MS)) {
         lastSampleTime = currentMillis;
 
-        readGasChannel(MQ7_PIN, coRaw, coMv, coSensorMv, 10);
-        readGasChannel(MQ4_PIN, methaneRaw, methaneMv, methaneSensorMv, 10);
+        readGasChannel(MQ7_PIN, coFilter, coRaw, coMv, coSensorMv, 12);
+        readGasChannel(MQ4_PIN, ch4Filter, methaneRaw, methaneMv, methaneSensorMv, 12);
         updateUltrasonicSensor(water1State, WATER1_TRIG, WATER1_ECHO);
 
         if (currentMillis - lastTelemetryTime >= TELEMETRY_INTERVAL_MS) {
@@ -660,12 +806,12 @@ void loop() {
         ultrasonic2DueTime = currentMillis + ULTRASONIC_SPACING_MS;
         waitingForUltrasonic2 = true;
         #else
-        String prevStatus = systemStatus;
+        SafetyTier prevTier = currentSafetyTier;
         evaluateSystemStatus();
         controlOutputs();
-        if (pendingTelemetryEmit || (systemStatus != prevStatus)) {
+        if (pendingTelemetryEmit || (currentSafetyTier != prevTier)) {
             pendingTelemetryEmit = false;
-            if (systemStatus == "DANGER" && prevStatus != "DANGER") {
+            if (currentSafetyTier >= TIER_DANGER && prevTier < TIER_DANGER) {
                 lastUrgentEnqueueTime = currentMillis;
             }
             printTelemetryAndJson();
@@ -681,13 +827,13 @@ void loop() {
 
         updateUltrasonicSensor(water2State, WATER2_TRIG, WATER2_ECHO);
 
-        String prevStatus = systemStatus;
+        SafetyTier prevTier = currentSafetyTier;
         evaluateSystemStatus();
         controlOutputs();
 
-        if (pendingTelemetryEmit || (systemStatus != prevStatus)) {
+        if (pendingTelemetryEmit || (currentSafetyTier != prevTier)) {
             pendingTelemetryEmit = false;
-            if (systemStatus == "DANGER" && prevStatus != "DANGER") {
+            if (currentSafetyTier >= TIER_DANGER && prevTier < TIER_DANGER) {
                 lastUrgentEnqueueTime = currentMillis;
             }
             printTelemetryAndJson();
@@ -859,6 +1005,8 @@ void processSerialCommand(const char *cmdRaw) {
     } else if (cmd.equalsIgnoreCase("c") || cmd.equalsIgnoreCase("checkout")) {
         workerPresent = false;
         workerUID = "NONE";
+        rfidAuthState = "IDLE";
+        rfidWorkerName = "";
         Serial.println(F("[RFID] Worker checkout cleared -> worker_present=false, worker_uid=NONE"));
         enqueueTelemetry();
     } else if (cmd.equalsIgnoreCase("help") || cmd == "?") {
@@ -871,23 +1019,31 @@ void processSerialCommand(const char *cmdRaw) {
             qDepth = tqCount;
             xSemaphoreGive(netMutex);
         }
+        const char *tierText = (currentSafetyTier == TIER_CRITICAL) ? "CRITICAL" :
+                               (currentSafetyTier == TIER_DANGER)   ? "DANGER" :
+                               (currentSafetyTier == TIER_CAUTION)  ? "CAUTION" : "SAFE";
         Serial.println(F("----------- CLOUD & HARDWARE STATUS -----------"));
         Serial.print(F("Device ID     : ")); Serial.println(F(DEVICE_ID));
         Serial.print(F("Control Mode  : "));
         Serial.println((manualFanTest || manualBuzzerTest != BUZ_AUTO) ? F("AUTO + MANUAL TEST OVERRIDE") : F("FULL AUTOMATIC"));
-        Serial.print(F("Safety Status : ")); Serial.print(systemStatus);
+        Serial.print(F("Safety Status : ")); Serial.print(tierText);
         Serial.print(F(" | LED=")); Serial.print(ledState);
         Serial.print(F(" | Reason: ")); Serial.println(statusReason);
         Serial.print(F("Sensors Valid : Gas=")); Serial.print(gasSensorsValid ? F("YES") : F("NO"));
         Serial.print(F(" Water=")); Serial.print(waterSensorsValid ? F("YES") : F("NO"));
         Serial.print(F(" IMU=")); Serial.print(mpuOnline ? F("YES") : F("NO"));
         Serial.print(F(" RFID=")); Serial.println(rfidOnline ? F("YES") : F("NO"));
+        Serial.print(F("MQ Cal/Warmup : ")); Serial.print(MQ_CALIBRATED ? F("CALIBRATED") : F("UNCALIBRATED"));
+        Serial.print(F(" | Preheat=")); Serial.println(mqPreheatComplete ? F("COMPLETE") : F("PREHEATING"));
         Serial.print(F("Thresholds    : CO Warn=")); Serial.print(CO_WARNING_RAW);
         Serial.print(F(" Danger=")); Serial.print(CO_DANGER_RAW);
+        Serial.print(F(" Crit=")); Serial.print(CO_CRITICAL_RAW);
         Serial.print(F(" | CH4 Warn=")); Serial.print(METHANE_WARNING_RAW);
         Serial.print(F(" Danger=")); Serial.print(METHANE_DANGER_RAW);
-        Serial.print(F(" | Water Warn<")); Serial.print(WATER_WARNING_CM, 0);
-        Serial.print(F("cm Danger<")); Serial.print(WATER_DANGER_CM, 0); Serial.println(F("cm"));
+        Serial.print(F(" Crit=")); Serial.print(METHANE_CRITICAL_RAW);
+        Serial.print(F(" | Water Warn>=")); Serial.print(WATER_CAUTION_PCT, 0);
+        Serial.print(F("% Danger>=")); Serial.print(WATER_DANGER_PCT, 0);
+        Serial.print(F("% Crit>=")); Serial.print(WATER_CRITICAL_PCT, 0); Serial.println(F("%"));
         Serial.print(F("Wi-Fi SSID    : ")); Serial.print(activeWifiSsid);
         Serial.print(F(" (src=")); Serial.print(activeWifiSource); Serial.println(F(")"));
         Serial.print(F("Wi-Fi Link    : ")); Serial.println(netWifiConnected ? F("CONNECTED") : F("DISCONNECTED"));
@@ -1259,6 +1415,11 @@ bool readImuSample(float &ax, float &ay, float &az, float &gx, float &gy, float 
 // =====================================================================================
 void updateMPUMovement() {
     if (!mpuOnline) {
+        accelX = 0.0f; accelY = 0.0f; accelZ = 0.0f;
+        gyroX = 0.0f; gyroY = 0.0f; gyroZ = 0.0f;
+        accelMagnitude = 0.0f;
+        gyroMagnitude = 0.0f;
+        mpuTemperature = 0.0f;
         return;
     }
 
@@ -1269,6 +1430,11 @@ void updateMPUMovement() {
             mpuOnline = false;
             imuDriverMode = IMU_NONE;
             imuChipName = "DISCONNECTED";
+            accelX = 0.0f; accelY = 0.0f; accelZ = 0.0f;
+            gyroX = 0.0f; gyroY = 0.0f; gyroZ = 0.0f;
+            accelMagnitude = 0.0f;
+            gyroMagnitude = 0.0f;
+            mpuTemperature = 0.0f;
             Serial.println(F("[IMU] Lost I2C communication -> OFFLINE"));
         }
         return;
@@ -1308,7 +1474,7 @@ void updateMPUMovement() {
                 if (now - impactTimestamp >= REST_CONFIRM_WINDOW_MS) {
                     currentFallState = FALL_CONFIRMED;
                     fallDetected = true;
-                    Serial.println(F("[EMERGENCY] FALL CONFIRMED! Send 'r' or scan RFID to reset."));
+                    Serial.println(F("[EMERGENCY] FALL CONFIRMED! Send 'r' or scan authorized RFID to reset."));
                 }
             }
             break;
@@ -1333,7 +1499,7 @@ void resetAllAlarms() {
 }
 
 // =====================================================================================
-// 12. JSN-SR04T ULTRASONIC SENSOR DRIVER
+// 12. JSN-SR04T ULTRASONIC SENSOR DRIVER (Median Filter + Water-Level Percentage)
 // =====================================================================================
 const char* getUltrasonicDiagText(UltrasonicDiagStatus diag) {
     switch (diag) {
@@ -1345,6 +1511,35 @@ const char* getUltrasonicDiagText(UltrasonicDiagStatus diag) {
         case US_DISABLED:            return "DISABLED";
         default:                     return "UNKNOWN";
     }
+}
+
+float computeWaterLevelPct(float distanceCm) {
+    if (distanceCm < 0.0f || WATER_TANK_DEPTH_CM <= 0.0f) {
+        return -1.0f;
+    }
+    // Water level percentage = ((Empty reference distance - Current distance) / Tank depth) * 100
+    float pct = ((WATER_EMPTY_DISTANCE_CM - distanceCm) / WATER_TANK_DEPTH_CM) * 100.0f;
+    if (pct < 0.0f) pct = 0.0f;
+    if (pct > 100.0f) pct = 100.0f;
+    return pct;
+}
+
+static float medianOfArray(const float *arr, uint8_t count) {
+    float tmp[US_FILTER_WINDOW];
+    for (uint8_t i = 0; i < count; i++) tmp[i] = arr[i];
+    for (uint8_t i = 1; i < count; i++) {
+        float key = tmp[i];
+        int j = (int)i - 1;
+        while (j >= 0 && tmp[j] > key) {
+            tmp[j + 1] = tmp[j];
+            j--;
+        }
+        tmp[j + 1] = key;
+    }
+    if (count % 2 == 1) {
+        return tmp[count / 2];
+    }
+    return 0.5f * (tmp[count / 2 - 1] + tmp[count / 2]);
 }
 
 float readJsnSr04t(uint8_t trigPin, uint8_t echoPin, unsigned long &outDurationUs, UltrasonicDiagStatus &outDiag) {
@@ -1363,7 +1558,8 @@ float readJsnSr04t(uint8_t trigPin, uint8_t echoPin, unsigned long &outDurationU
     delayMicroseconds(30);
     digitalWrite(trigPin, LOW);
 
-    outDurationUs = pulseIn(echoPin, HIGH, 40000UL);
+    // 30 ms timeout covers up to ~514 cm (> 450 cm JSN_MAX_DISTANCE_CM) without stalling loop
+    outDurationUs = pulseIn(echoPin, HIGH, 30000UL);
 
     if (outDurationUs == 0) {
         outDiag = US_ERR_TIMEOUT;
@@ -1394,7 +1590,15 @@ void updateUltrasonicSensor(UltrasonicSensor &sensor, uint8_t trigPin, uint8_t e
     sensor.lastDiag = diag;
 
     if (reading > 0.0f) {
-        sensor.distanceCm = reading;
+        sensor.samples[sensor.sampleIdx] = reading;
+        sensor.sampleIdx = (sensor.sampleIdx + 1) % US_FILTER_WINDOW;
+        if (sensor.sampleCount < US_FILTER_WINDOW) {
+            sensor.sampleCount++;
+        }
+
+        float filteredCm = medianOfArray(sensor.samples, sensor.sampleCount);
+        sensor.distanceCm = filteredCm;
+        sensor.waterLevelPct = computeWaterLevelPct(filteredCm);
         sensor.failStreak = 0;
         sensor.validStreak++;
         if (sensor.validStreak >= 1) {
@@ -1406,23 +1610,73 @@ void updateUltrasonicSensor(UltrasonicSensor &sensor, uint8_t trigPin, uint8_t e
         if (sensor.failStreak >= 3) {
             sensor.isOnline = false;
             sensor.distanceCm = -1.0f;
+            sensor.waterLevelPct = -1.0f;
+            sensor.sampleCount = 0;
+            sensor.sampleIdx = 0;
         }
     }
 }
 
 // =====================================================================================
-// 13. ANALOG GAS SENSOR DRIVER (Multi-Sample Raw ADC + Calibrated mV)
+// 13. ANALOG GAS SENSOR DRIVER (Trimmed-Mean + EMA Filter + Calibrated mV)
 // =====================================================================================
-void readGasChannel(uint8_t pin, int &outRaw, int &outMv, int &outSensorMv, uint8_t samples) {
-    long rawSum = 0;
-    long mvSum = 0;
-    for (uint8_t i = 0; i < samples; i++) {
-        rawSum += analogRead(pin);
-        mvSum += analogReadMilliVolts(pin);
+void readGasChannel(uint8_t pin, GasChannelFilter &filter, int &outRaw, int &outMv, int &outSensorMv, uint8_t samples) {
+    const uint8_t maxSamples = 16;
+    uint8_t n = (samples < 4) ? 4 : (samples > maxSamples ? maxSamples : samples);
+    int rawBuf[maxSamples];
+    int mvBuf[maxSamples];
+
+    for (uint8_t i = 0; i < n; i++) {
+        rawBuf[i] = analogRead(pin);
+        mvBuf[i] = analogReadMilliVolts(pin);
         delayMicroseconds(150);
     }
-    outRaw = (int)(rawSum / samples);
-    outMv = (int)(mvSum / samples);
+
+    // Insertion sort to discard top/bottom outliers (trimmed mean)
+    for (uint8_t i = 1; i < n; i++) {
+        int keyR = rawBuf[i];
+        int keyM = mvBuf[i];
+        int j = (int)i - 1;
+        while (j >= 0 && rawBuf[j] > keyR) {
+            rawBuf[j + 1] = rawBuf[j];
+            mvBuf[j + 1] = mvBuf[j];
+            j--;
+        }
+        rawBuf[j + 1] = keyR;
+        mvBuf[j + 1] = keyM;
+    }
+
+    uint8_t trim = (n >= 8) ? 2 : 1;
+    long rawSum = 0;
+    long mvSum = 0;
+    uint8_t kept = 0;
+    for (uint8_t i = trim; i < (uint8_t)(n - trim); i++) {
+        rawSum += rawBuf[i];
+        mvSum += mvBuf[i];
+        kept++;
+    }
+
+    float avgRaw = (kept > 0) ? ((float)rawSum / (float)kept) : (float)rawBuf[0];
+    float avgMv  = (kept > 0) ? ((float)mvSum / (float)kept) : (float)mvBuf[0];
+
+    // If reading dropped to disconnected rail (<= MQ_MIN_VALID_RAW), respond immediately
+    if (avgRaw <= (float)MQ_MIN_VALID_RAW) {
+        filter.initialized = false;
+        outRaw = (int)roundf(avgRaw);
+        outMv = (int)roundf(avgMv);
+    } else {
+        if (!filter.initialized) {
+            filter.emaRaw = avgRaw;
+            filter.emaMv = avgMv;
+            filter.initialized = true;
+        } else {
+            const float alpha = 0.35f;
+            filter.emaRaw = alpha * avgRaw + (1.0f - alpha) * filter.emaRaw;
+            filter.emaMv  = alpha * avgMv  + (1.0f - alpha) * filter.emaMv;
+        }
+        outRaw = (int)roundf(filter.emaRaw);
+        outMv  = (int)roundf(filter.emaMv);
+    }
     outSensorMv = (int)roundf((float)outMv * MQ_VDIV_SCALE);
 }
 
@@ -1463,6 +1717,60 @@ void initializeRFID() {
     }
 }
 
+void processPendingRfidResult() {
+    if (!pendingRfidResultReady || !netMutex) return;
+
+    bool hasRes = false;
+    bool isAuth = false;
+    char uidLocal[32] = "";
+    char nameLocal[64] = "";
+    char stateLocal[32] = "";
+
+    if (xSemaphoreTake(netMutex, pdMS_TO_TICKS(15)) == pdTRUE) {
+        if (pendingRfidResultReady) {
+            hasRes = true;
+            isAuth = pendingRfidAuthorized;
+            strncpy(uidLocal, pendingRfidUid, sizeof(uidLocal) - 1);
+            strncpy(nameLocal, pendingRfidName, sizeof(nameLocal) - 1);
+            strncpy(stateLocal, pendingRfidStatusText, sizeof(stateLocal) - 1);
+            pendingRfidResultReady = false;
+        }
+        xSemaphoreGive(netMutex);
+    }
+
+    if (!hasRes) return;
+
+    if (isAuth) {
+        workerUID = String(uidLocal);
+        workerPresent = true;
+        rfidAuthState = "APPROVED";
+        rfidWorkerName = String(nameLocal);
+        Serial.print(F("[RFID] ENTRY APPROVED -> Worker: "));
+        Serial.print(rfidWorkerName.length() > 0 ? rfidWorkerName : workerUID);
+        Serial.print(F(" (UID: "));
+        Serial.print(workerUID);
+        Serial.println(F(")"));
+
+        if (fallDetected || manualEmergencyActive) {
+            resetAllAlarms();
+        } else {
+            evaluateSystemStatus();
+            controlOutputs();
+            enqueueTelemetry();
+        }
+    } else {
+        workerUID = "NONE";
+        workerPresent = false;
+        rfidAuthState = "DENIED";
+        rfidWorkerName = "";
+        Serial.print(F("[RFID] ENTRY DENIED -> Unknown/Unauthorized Card UID: "));
+        Serial.println(uidLocal);
+        evaluateSystemStatus();
+        controlOutputs();
+        enqueueTelemetry();
+    }
+}
+
 void checkRFID() {
     if (!rfidOnline) {
         return;
@@ -1497,25 +1805,25 @@ void checkRFID() {
         return;
     }
 
-    workerUID = newUID;
-    workerPresent = true;
+    Serial.print(F("[RFID] Card detected (UID: "));
+    Serial.print(newUID);
+    Serial.println(F(") -> Verifying against backend worker registry..."));
 
-    Serial.print(F("[RFID] Worker Badge Scanned! UID: "));
-    Serial.println(workerUID);
-
-    enqueueRfidScan(workerUID);
-
-    if (fallDetected || manualEmergencyActive) {
-        resetAllAlarms();
+    if (netWifiConnected) {
+        rfidAuthState = "CHECKING";
     } else {
-        evaluateSystemStatus();
-        controlOutputs();
-        enqueueTelemetry();
+        // Offline: queue scan for cloud verification; do not grant unverified entry
+        workerPresent = false;
+        workerUID = "NONE";
+        rfidAuthState = "OFFLINE_PENDING";
+        Serial.println(F("[RFID] Offline: Scan queued for backend verification. Entry NOT auto-approved."));
     }
+
+    enqueueRfidScan(newUID);
 }
 
 // =====================================================================================
-// 15. SAFETY HYSTERESIS, VALIDATION & STATUS EVALUATION
+// 15. SAFETY HYSTERESIS, VALIDATION & CENTRALIZED STATUS EVALUATION
 // =====================================================================================
 static void updateAdcLatch(
     int value,
@@ -1554,6 +1862,8 @@ static void updateWaterLatch(
     const UltrasonicSensor &sensor,
     float enterBelowCm,
     float exitAtOrAboveCm,
+    float enterAbovePct,
+    float exitBelowOrEqPct,
     unsigned long now,
     bool &latched,
     unsigned long &clearSinceMs
@@ -1563,13 +1873,16 @@ static void updateWaterLatch(
         clearSinceMs = 0;
         return;
     }
+    bool triggerNow = (sensor.distanceCm < enterBelowCm) || (sensor.waterLevelPct >= enterAbovePct);
+    bool clearNow   = (sensor.distanceCm >= exitAtOrAboveCm) && (sensor.waterLevelPct <= exitBelowOrEqPct);
+
     if (!latched) {
-        if (sensor.distanceCm < enterBelowCm) {
+        if (triggerNow) {
             latched = true;
             clearSinceMs = 0;
         }
     } else {
-        if (sensor.distanceCm >= exitAtOrAboveCm) {
+        if (clearNow) {
             if (clearSinceMs == 0) {
                 clearSinceMs = now;
             } else if (now - clearSinceMs >= RECOVERY_STABLE_MS) {
@@ -1585,23 +1898,60 @@ static void updateWaterLatch(
 void updateHysteresisLatches(unsigned long now) {
     updateAdcLatch(coRaw, coFault, CO_WARNING_RAW, CO_WARNING_RAW - GAS_WARN_HYST_RAW, now, coWarnLatched, coWarnClearSinceMs);
     updateAdcLatch(coRaw, coFault, CO_DANGER_RAW, CO_DANGER_RAW - GAS_DANGER_HYST_RAW, now, coDangerLatched, coDangerClearSinceMs);
+    updateAdcLatch(coRaw, coFault, CO_CRITICAL_RAW, CO_CRITICAL_RAW - GAS_DANGER_HYST_RAW, now, coCritLatched, coCritClearSinceMs);
+
     updateAdcLatch(methaneRaw, methaneFault, METHANE_WARNING_RAW, METHANE_WARNING_RAW - GAS_WARN_HYST_RAW, now, ch4WarnLatched, ch4WarnClearSinceMs);
     updateAdcLatch(methaneRaw, methaneFault, METHANE_DANGER_RAW, METHANE_DANGER_RAW - GAS_DANGER_HYST_RAW, now, ch4DangerLatched, ch4DangerClearSinceMs);
+    updateAdcLatch(methaneRaw, methaneFault, METHANE_CRITICAL_RAW, METHANE_CRITICAL_RAW - GAS_DANGER_HYST_RAW, now, ch4CritLatched, ch4CritClearSinceMs);
 
-    updateWaterLatch(water1State, WATER_WARNING_CM, WATER_WARNING_CM + WATER_HYST_CM, now, w1WarnLatched, w1WarnClearSinceMs);
-    updateWaterLatch(water1State, WATER_DANGER_CM, WATER_DANGER_CM + WATER_HYST_CM, now, w1DangerLatched, w1DangerClearSinceMs);
+    updateWaterLatch(
+        water1State,
+        WATER_WARNING_CM, WATER_WARNING_CM + WATER_HYST_CM,
+        WATER_CAUTION_PCT, WATER_CAUTION_PCT - WATER_HYST_PCT,
+        now, w1WarnLatched, w1WarnClearSinceMs
+    );
+    updateWaterLatch(
+        water1State,
+        WATER_DANGER_CM, WATER_DANGER_CM + WATER_HYST_CM,
+        WATER_DANGER_PCT, WATER_DANGER_PCT - WATER_HYST_PCT,
+        now, w1DangerLatched, w1DangerClearSinceMs
+    );
+    updateWaterLatch(
+        water1State,
+        WATER_DANGER_CM, WATER_DANGER_CM + WATER_HYST_CM,
+        WATER_CRITICAL_PCT, WATER_CRITICAL_PCT - WATER_HYST_PCT,
+        now, w1CritLatched, w1CritClearSinceMs
+    );
 
     #if ENABLE_WATER2_SENSOR
-    updateWaterLatch(water2State, WATER_WARNING_CM, WATER_WARNING_CM + WATER_HYST_CM, now, w2WarnLatched, w2WarnClearSinceMs);
-    updateWaterLatch(water2State, WATER_DANGER_CM, WATER_DANGER_CM + WATER_HYST_CM, now, w2DangerLatched, w2DangerClearSinceMs);
+    updateWaterLatch(
+        water2State,
+        WATER_WARNING_CM, WATER_WARNING_CM + WATER_HYST_CM,
+        WATER_CAUTION_PCT, WATER_CAUTION_PCT - WATER_HYST_PCT,
+        now, w2WarnLatched, w2WarnClearSinceMs
+    );
+    updateWaterLatch(
+        water2State,
+        WATER_DANGER_CM, WATER_DANGER_CM + WATER_HYST_CM,
+        WATER_DANGER_PCT, WATER_DANGER_PCT - WATER_HYST_PCT,
+        now, w2DangerLatched, w2DangerClearSinceMs
+    );
+    updateWaterLatch(
+        water2State,
+        WATER_DANGER_CM, WATER_DANGER_CM + WATER_HYST_CM,
+        WATER_CRITICAL_PCT, WATER_CRITICAL_PCT - WATER_HYST_PCT,
+        now, w2CritLatched, w2CritClearSinceMs
+    );
     #else
     w2WarnLatched = false;
     w2DangerLatched = false;
+    w2CritLatched = false;
     #endif
 }
 
 void evaluateSystemStatus() {
     unsigned long now = millis();
+    mqPreheatComplete = (now >= MQ_PREHEAT_WARMUP_MS);
 
     coFault = (coRaw <= MQ_MIN_VALID_RAW);
     methaneFault = (methaneRaw <= MQ_MIN_VALID_RAW);
@@ -1611,10 +1961,12 @@ void evaluateSystemStatus() {
 
     updateHysteresisLatches(now);
 
-    gasDanger = coDangerLatched || ch4DangerLatched;
+    gasCritical = coCritLatched || ch4CritLatched;
+    gasDanger = gasCritical || coDangerLatched || ch4DangerLatched;
     gasWarning = gasDanger || coWarnLatched || ch4WarnLatched;
 
-    waterDanger = w1DangerLatched || w2DangerLatched;
+    waterCritical = w1CritLatched || w2CritLatched;
+    waterDanger = waterCritical || w1DangerLatched || w2DangerLatched;
     waterWarning = waterDanger || w1WarnLatched || w2WarnLatched;
 
     bool imuFault = ENABLE_MPU6050_SENSOR && (!mpuOnline);
@@ -1624,7 +1976,8 @@ void evaluateSystemStatus() {
     // Invalid/offline sensors must NEVER be treated as SAFE
     sensorFault = coFault || methaneFault || water1Fault || water2Fault || imuFault;
 
-    bool rawDangerNow = manualEmergencyActive || fallDetected || gasDanger || waterDanger;
+    bool rawCriticalNow = manualEmergencyActive || fallDetected || gasCritical || waterCritical;
+    bool rawDangerNow = rawCriticalNow || gasDanger || waterDanger;
     if (rawDangerNow) {
         lastDangerTriggerMs = now;
     }
@@ -1638,15 +1991,22 @@ void evaluateSystemStatus() {
 
     if (manualEmergencyActive) appendReason("Manual SOS activated");
     if (fallDetected) appendReason("IMU fall / immobility detected");
-    if (coDangerLatched) appendReason("MQ-7 CO critical ADC (" + String(coRaw) + ")");
-    else if (coWarnLatched) appendReason("MQ-7 CO warning ADC (" + String(coRaw) + ")");
-    if (ch4DangerLatched) appendReason("MQ-4 Methane critical ADC (" + String(methaneRaw) + ")");
-    else if (ch4WarnLatched) appendReason("MQ-4 Methane warning ADC (" + String(methaneRaw) + ")");
+    if (coCritLatched) appendReason("MQ-7 CO CRITICAL ADC (" + String(coRaw) + ")");
+    else if (coDangerLatched) appendReason("MQ-7 CO DANGER ADC (" + String(coRaw) + ")");
+    else if (coWarnLatched) appendReason("MQ-7 CO CAUTION ADC (" + String(coRaw) + ")");
+
+    if (ch4CritLatched) appendReason("MQ-4 Methane CRITICAL ADC (" + String(methaneRaw) + ")");
+    else if (ch4DangerLatched) appendReason("MQ-4 Methane DANGER ADC (" + String(methaneRaw) + ")");
+    else if (ch4WarnLatched) appendReason("MQ-4 Methane CAUTION ADC (" + String(methaneRaw) + ")");
 
     if (waterDanger) {
-        appendReason("High water DANGER (W1=" + String(water1State.distanceCm, 1) + "cm, W2=" + String(water2State.distanceCm, 1) + "cm)");
+        String w1Str = water1State.isOnline ? (String(water1State.distanceCm, 1) + "cm/" + String(water1State.waterLevelPct, 0) + "%") : "OFFLINE";
+        String w2Str = water2State.isOnline ? (String(water2State.distanceCm, 1) + "cm/" + String(water2State.waterLevelPct, 0) + "%") : "OFFLINE";
+        appendReason(String(waterCritical ? "CRITICAL water level (" : "High water DANGER (") + "W1=" + w1Str + ", W2=" + w2Str + ")");
     } else if (waterWarning) {
-        appendReason("High water WARNING (W1=" + String(water1State.distanceCm, 1) + "cm, W2=" + String(water2State.distanceCm, 1) + "cm)");
+        String w1Str = water1State.isOnline ? (String(water1State.distanceCm, 1) + "cm/" + String(water1State.waterLevelPct, 0) + "%") : "OFFLINE";
+        String w2Str = water2State.isOnline ? (String(water2State.distanceCm, 1) + "cm/" + String(water2State.waterLevelPct, 0) + "%") : "OFFLINE";
+        appendReason("Water rising CAUTION (W1=" + w1Str + ", W2=" + w2Str + ")");
     }
 
     if (sensorFault) {
@@ -1659,63 +2019,71 @@ void evaluateSystemStatus() {
         appendReason(faults);
     }
 
-    if (rawDangerNow || dangerHoldActive) {
+    if (!mqPreheatComplete) {
+        unsigned long remSec = (MQ_PREHEAT_WARMUP_MS - now + 999UL) / 1000UL;
+        appendReason("MQ preheating (" + String(remSec) + "s left, uncalibrated)");
+    } else if (!MQ_CALIBRATED) {
+        appendReason("MQ uncalibrated raw ADC");
+    }
+
+    // Priority: 1. CRITICAL / EMERGENCY -> 2. DANGER -> 3. CAUTION -> 4. SAFE
+    if (rawCriticalNow) {
+        currentSafetyTier = TIER_CRITICAL;
+        criticalEmergency = true;
+        systemStatus = "DANGER"; // Backend-compatible schema value; reason carries [CRITICAL]
+        reason = "[CRITICAL EMERGENCY] " + reason;
+    } else if (rawDangerNow || dangerHoldActive) {
+        currentSafetyTier = TIER_DANGER;
+        criticalEmergency = false;
         systemStatus = "DANGER";
         if (reason.length() == 0) {
             reason = "Danger recovery hold window active";
         }
     } else if (gasWarning || waterWarning || sensorFault) {
+        currentSafetyTier = TIER_CAUTION;
+        criticalEmergency = false;
         systemStatus = "CAUTION";
     } else {
+        currentSafetyTier = TIER_SAFE;
+        criticalEmergency = false;
         systemStatus = "SAFE";
-        reason = "All connected hardware sensors valid and within configured thresholds";
+        if (reason.length() == 0) {
+            reason = "All connected hardware sensors valid and within configured thresholds";
+        }
     }
 
     statusReason = reason;
 }
 
 // =====================================================================================
-// 16. AUTOMATIC HARDWARE OUTPUT CONTROL (RGB LED, Buzzer, 12V Fan Relay)
+// 16. AUTOMATIC HARDWARE OUTPUT CONTROL (3-Colour LED, Buzzer, 12V Fan Relay)
 // =====================================================================================
 void controlOutputs() {
     String prevLed = ledState;
 
-    if (systemStatus == "DANGER") {
-        // RED: Danger or critical emergency alarm
-        setRGBPwm(255, 0, 0);
-        ledState = "RED";
+    // Strictly one status LED color active at a time
+    setSafetyLedOutput(currentSafetyTier);
 
+    if (currentSafetyTier == TIER_CRITICAL) {
         setBuzzerOutput(true);
-
-        bool autoFanDanger = gasDanger || gasWarning || (FAN_ON_ALL_DANGER != 0);
+        bool autoFanCrit = FAN_ON_CRITICAL || gasDanger || gasWarning || (FAN_ON_ALL_DANGER != 0);
+        setFanOutput(autoFanCrit || manualFanTest, true);
+    } else if (currentSafetyTier == TIER_DANGER) {
+        setBuzzerOutput(BUZZER_ON_DANGER || (manualBuzzerTest == BUZ_TEST_ON));
+        bool autoFanDanger = (gasDanger && FAN_ON_DANGER) || gasWarning || (FAN_ON_ALL_DANGER != 0);
         setFanOutput(autoFanDanger || manualFanTest, true);
-    } else if (systemStatus == "CAUTION") {
-        // YELLOW (PWM balanced for Common Anode so Red does not overpower Green):
-        // Warning condition or recoverable sensor/network fault
-        setRGBPwm(RGB_YELLOW_RED_PWM, RGB_YELLOW_GREEN_PWM, 0);
-        ledState = "YELLOW";
-
-        // Buzzer OFF unless manual buzzer test 'b' is active
+    } else if (currentSafetyTier == TIER_CAUTION) {
+        // Buzzer OFF during CAUTION unless manual buzzer test 'b' is active
         setBuzzerOutput(manualBuzzerTest == BUZ_TEST_ON);
-
         bool autoFanCaution = (gasWarning && FAN_ON_GAS_WARNING);
         setFanOutput(autoFanCaution || manualFanTest, false);
     } else {
-        // SAFE -> BLUE (or GREEN if SAFE_LED_GREEN=true)
-        #if SAFE_LED_GREEN
-        setRGBPwm(0, 255, 0);
-        ledState = "GREEN";
-        #else
-        setRGBPwm(0, 0, 255);
-        ledState = "BLUE";
-        #endif
-
         setBuzzerOutput(manualBuzzerTest == BUZ_TEST_ON);
         setFanOutput(manualFanTest, false);
     }
 
     if (ledState != prevLed) {
-        Serial.print(F("[RGB LED] Status -> "));
+        Serial.print(F("[STATUS LED] -> "));
         Serial.println(ledState);
     }
 }
@@ -1730,9 +2098,13 @@ void printTelemetryAndJson() {
         xSemaphoreGive(netMutex);
     }
 
+    const char *tierText = (currentSafetyTier == TIER_CRITICAL) ? "CRITICAL" :
+                           (currentSafetyTier == TIER_DANGER)   ? "DANGER" :
+                           (currentSafetyTier == TIER_CAUTION)  ? "CAUTION" : "SAFE";
+
     Serial.println();
     Serial.println(F("----------------------------------------------------"));
-    Serial.print(F("STATUS: ")); Serial.print(systemStatus);
+    Serial.print(F("STATUS: ")); Serial.print(tierText);
     Serial.print(F(" | LED=")); Serial.print(ledState);
     Serial.print(F(" | FAN=")); Serial.print(fanOn ? F("ON") : F("OFF"));
     Serial.print(F(" | BUZZER=")); Serial.println(buzzerOn ? F("ON") : F("OFF"));
@@ -1741,27 +2113,36 @@ void printTelemetryAndJson() {
     Serial.print(F("GAS   : CO_RAW=")); Serial.print(coRaw);
     Serial.print(F(" (")); Serial.print(coMv); Serial.print(F("mV) | CH4_RAW="));
     Serial.print(methaneRaw); Serial.print(F(" (")); Serial.print(methaneMv);
-    Serial.print(F("mV) | Valid=")); Serial.println(gasSensorsValid ? F("YES") : F("NO (FAULT)"));
+    Serial.print(F("mV) | Valid=")); Serial.print(gasSensorsValid ? F("YES") : F("NO (FAULT)"));
+    Serial.print(F(" | Cal=")); Serial.print(MQ_CALIBRATED ? F("YES") : F("UNCALIBRATED"));
+    Serial.print(F(" | Preheat=")); Serial.println(mqPreheatComplete ? F("DONE") : F("WARMING"));
 
     Serial.print(F("WATER : W1="));
     if (water1State.isOnline) {
-        Serial.print(water1State.distanceCm, 1); Serial.print(F("cm"));
+        Serial.print(water1State.distanceCm, 1); Serial.print(F("cm ("));
+        Serial.print(water1State.waterLevelPct, 0); Serial.print(F("%)"));
     } else {
         Serial.print(F("OFFLINE[")); Serial.print(getUltrasonicDiagText(water1State.lastDiag)); Serial.print(F("]"));
     }
     Serial.print(F(" | W2="));
     if (water2State.isOnline) {
-        Serial.print(water2State.distanceCm, 1); Serial.print(F("cm"));
+        Serial.print(water2State.distanceCm, 1); Serial.print(F("cm ("));
+        Serial.print(water2State.waterLevelPct, 0); Serial.print(F("%)"));
     } else {
         Serial.print(F("OFFLINE[")); Serial.print(getUltrasonicDiagText(water2State.lastDiag)); Serial.print(F("]"));
     }
     Serial.print(F(" | Valid=")); Serial.println(waterSensorsValid ? F("YES") : F("NO"));
 
     Serial.print(F("IMU   : ")); Serial.print(mpuOnline ? imuChipName : String(ENABLE_MPU6050_SENSOR ? "OFFLINE" : "DISABLED"));
-    Serial.print(F(" | |a|=")); Serial.print(safeFloat(accelMagnitude, 9.8f), 2);
-    Serial.print(F(" m/s^2 | Fall=")); Serial.println(fallDetected ? F("YES") : F("NO"));
+    if (mpuOnline) {
+        Serial.print(F(" | |a|=")); Serial.print(safeFloat(accelMagnitude, 0.0f), 2);
+        Serial.print(F(" m/s^2 | Fall=")); Serial.println(fallDetected ? F("YES") : F("NO"));
+    } else {
+        Serial.println(F(" | SENSOR OFFLINE (No motion data)"));
+    }
 
     Serial.print(F("RFID  : ")); Serial.print(rfidOnline ? F("ONLINE") : F("OFFLINE"));
+    Serial.print(F(" | Auth=")); Serial.print(rfidAuthState);
     Serial.print(F(" | UID=")); Serial.print(workerUID);
     Serial.print(F(" | Present=")); Serial.println(workerPresent ? F("YES") : F("NO"));
 
@@ -1779,8 +2160,12 @@ void printTelemetryAndJson() {
     Serial.print(F(",\"methane_raw\":")); Serial.print(methaneRaw);
     Serial.print(F(",\"water1_cm\":"));
     Serial.print(water1State.isOnline ? String(water1State.distanceCm, 1) : String("-1.0"));
+    Serial.print(F(",\"water1_pct\":"));
+    Serial.print(water1State.isOnline ? String(water1State.waterLevelPct, 1) : String("-1.0"));
     Serial.print(F(",\"water2_cm\":"));
     Serial.print(water2State.isOnline ? String(water2State.distanceCm, 1) : String("-1.0"));
+    Serial.print(F(",\"water2_pct\":"));
+    Serial.print(water2State.isOnline ? String(water2State.waterLevelPct, 1) : String("-1.0"));
     Serial.print(F(",\"worker_uid\":\"")); Serial.print(workerUID); Serial.print(F("\""));
     Serial.print(F(",\"worker_present\":")); Serial.print(workerPresent ? F("true") : F("false"));
     Serial.print(F(",\"fan_on\":")); Serial.print(fanOn ? F("true") : F("false"));
@@ -1790,7 +2175,7 @@ void printTelemetryAndJson() {
     Serial.print(F(",\"gas_danger\":")); Serial.print(gasDanger ? F("true") : F("false"));
     Serial.print(F(",\"led_state\":\"")); Serial.print(ledState); Serial.print(F("\""));
     Serial.print(F(",\"wifi_connected\":")); Serial.print(netWifiConnected ? F("true") : F("false"));
-    Serial.print(F(",\"status\":\"")); Serial.print(systemStatus); Serial.println(F("\"}"));
+    Serial.print(F(",\"status\":\"")); Serial.print(tierText); Serial.println(F("\"}"));
 }
 
 // =====================================================================================
@@ -1814,18 +2199,32 @@ void enqueueTelemetry() {
     pkt.methaneMv = methaneMv;
     pkt.water1Cm = water1State.isOnline ? safeFloat(water1State.distanceCm, -1.0f) : -1.0f;
     pkt.water2Cm = water2State.isOnline ? safeFloat(water2State.distanceCm, -1.0f) : -1.0f;
+    pkt.water1Pct = water1State.isOnline ? safeFloat(water1State.waterLevelPct, -1.0f) : -1.0f;
+    pkt.water2Pct = water2State.isOnline ? safeFloat(water2State.waterLevelPct, -1.0f) : -1.0f;
     pkt.water1Online = water1State.isOnline;
     pkt.water2Online = water2State.isOnline;
     pkt.mpuOnline = mpuOnline;
-    pkt.accelX = safeFloat(accelX, 0.0f);
-    pkt.accelY = safeFloat(accelY, 0.0f);
-    pkt.accelZ = safeFloat(accelZ, 9.8f);
-    pkt.accelMag = safeFloat(accelMagnitude, 9.8f);
-    pkt.gyroX = safeFloat(gyroX, 0.0f);
-    pkt.gyroY = safeFloat(gyroY, 0.0f);
-    pkt.gyroZ = safeFloat(gyroZ, 0.0f);
-    pkt.gyroMag = safeFloat(gyroMagnitude, 0.0f);
-    pkt.imuTempC = safeFloat(mpuTemperature, 25.0f);
+    if (mpuOnline) {
+        pkt.accelX = safeFloat(accelX, 0.0f);
+        pkt.accelY = safeFloat(accelY, 0.0f);
+        pkt.accelZ = safeFloat(accelZ, 0.0f);
+        pkt.accelMag = safeFloat(accelMagnitude, 0.0f);
+        pkt.gyroX = safeFloat(gyroX, 0.0f);
+        pkt.gyroY = safeFloat(gyroY, 0.0f);
+        pkt.gyroZ = safeFloat(gyroZ, 0.0f);
+        pkt.gyroMag = safeFloat(gyroMagnitude, 0.0f);
+        pkt.imuTempC = safeFloat(mpuTemperature, 0.0f);
+    } else {
+        pkt.accelX = 0.0f;
+        pkt.accelY = 0.0f;
+        pkt.accelZ = 0.0f;
+        pkt.accelMag = 0.0f;
+        pkt.gyroX = 0.0f;
+        pkt.gyroY = 0.0f;
+        pkt.gyroZ = 0.0f;
+        pkt.gyroMag = 0.0f;
+        pkt.imuTempC = 0.0f;
+    }
     pkt.fallDetected = fallDetected;
     pkt.rfidOnline = rfidOnline;
     pkt.workerPresent = workerPresent;
@@ -1836,9 +2235,12 @@ void enqueueTelemetry() {
     pkt.waterDanger = waterDanger;
     pkt.waterWarning = waterWarning;
     pkt.workerEmergency = fallDetected || manualEmergencyActive;
+    pkt.criticalEmergency = criticalEmergency;
     pkt.sensorFault = sensorFault;
     pkt.buzzerOn = buzzerOn;
     pkt.fanOn = fanOn;
+    pkt.mqPreheating = !mqPreheatComplete;
+    pkt.mqCalibrated = (MQ_CALIBRATED != 0);
     pkt.uptimeMs = millis();
 
     if (xSemaphoreTake(netMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
@@ -1925,8 +2327,29 @@ static void recordUploadFailure(int code, const char *errMsg) {
     }
 }
 
-static int postJsonToBackend(const char *url, const char *jsonPayload, char *errOut = nullptr, size_t errOutLen = 0) {
+static void extractJsonStringField(const String &json, const char *key, char *outBuf, size_t outLen) {
+    if (!outBuf || outLen == 0) return;
+    outBuf[0] = '\0';
+    String pattern = String("\"") + key + "\":\"";
+    int idx = json.indexOf(pattern);
+    if (idx < 0) return;
+    int start = idx + pattern.length();
+    int end = json.indexOf('"', start);
+    if (end < 0) return;
+    String val = json.substring(start, end);
+    strncpy(outBuf, val.c_str(), outLen - 1);
+    outBuf[outLen - 1] = '\0';
+}
+
+static int postJsonToBackend(
+    const char *url,
+    const char *jsonPayload,
+    char *errOut = nullptr,
+    size_t errOutLen = 0,
+    String *respOut = nullptr
+) {
     HTTPClient http;
+    http.setConnectTimeout(HTTP_TIMEOUT_MS);
     http.setTimeout(HTTP_TIMEOUT_MS);
     http.setReuse(false);
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
@@ -1935,6 +2358,9 @@ static int postJsonToBackend(const char *url, const char *jsonPayload, char *err
     int httpCode = -1;
     if (errOut && errOutLen > 0) {
         errOut[0] = '\0';
+    }
+    if (respOut) {
+        *respOut = "";
     }
 
     auto executePost = [&](WiFiClient &client) {
@@ -1963,6 +2389,8 @@ static int postJsonToBackend(const char *url, const char *jsonPayload, char *err
                         snprintf(errOut, errOutLen, "HTTP %d", httpCode);
                     }
                 }
+            } else if (respOut) {
+                *respOut = http.getString();
             }
             http.end();
         } else if (errOut && errOutLen > 0) {
@@ -1985,8 +2413,14 @@ static int postJsonToBackend(const char *url, const char *jsonPayload, char *err
 static bool scanForTargetAp(const char *targetSsid, int32_t &outChannel, bool &outWpa3Only) {
     outChannel = 0;
     outWpa3Only = false;
+    diagApFound = 0;
+    diagTrimFound = 0;
+    diagApCh = 0;
+    diagApRssi = -999;
+    strncpy(diagApAuth, "NONE", sizeof(diagApAuth) - 1);
 
     int count = WiFi.scanNetworks(false, true);
+    diagScanCount = count;
     if (count < 0) {
         Serial.println(F("[WIFI] 2.4GHz scan failed."));
         return false;
@@ -1994,8 +2428,16 @@ static bool scanForTargetAp(const char *targetSsid, int32_t &outChannel, bool &o
 
     int bestIdx = -1;
     int32_t bestRssi = -999;
+    String targetTrim = String(targetSsid);
+    targetTrim.trim();
     for (int i = 0; i < count; i++) {
-        if (WiFi.SSID(i) == targetSsid && WiFi.RSSI(i) > bestRssi) {
+        String s = WiFi.SSID(i);
+        String sTrim = s;
+        sTrim.trim();
+        if (sTrim == targetTrim) {
+            diagTrimFound = 1;
+        }
+        if (s == targetSsid && WiFi.RSSI(i) > bestRssi) {
             bestRssi = WiFi.RSSI(i);
             bestIdx = i;
         }
@@ -2005,6 +2447,11 @@ static bool scanForTargetAp(const char *targetSsid, int32_t &outChannel, bool &o
         wifi_auth_mode_t auth = WiFi.encryptionType(bestIdx);
         outChannel = WiFi.channel(bestIdx);
         outWpa3Only = (auth == WIFI_AUTH_WPA3_PSK);
+        diagApFound = 1;
+        diagApCh = (int)outChannel;
+        diagApRssi = bestRssi;
+        strncpy(diagApAuth, authModeName(auth), sizeof(diagApAuth) - 1);
+        diagApAuth[sizeof(diagApAuth) - 1] = '\0';
         Serial.print(F("[WIFI] Scan found '"));
         Serial.print(targetSsid);
         Serial.print(F("' | CH=")); Serial.print(outChannel);
@@ -2063,12 +2510,14 @@ void networkTask(void *pvParameters) {
     bool needScanBeforeAttempt = true;
     bool dnsChecked = false;
 
-    char jsonBuf[1536];
+    static char jsonBuf[1792];
+    static TelemetryPacket pkt;
     char cleanReason[192];
     char cleanImuChip[32];
     char cleanUid[32];
     char cleanLastErr[96];
     char errBuf[96];
+    char imuFieldsBuf[256];
 
     for (;;) {
         char ssidLocal[64];
@@ -2136,14 +2585,15 @@ void networkTask(void *pvParameters) {
                     Serial.print(WiFi.STA.disconnectReasonName((wifi_err_reason_t)r));
                     Serial.println(F(")"));
 
-                    // Fail fast on deterministic errors instead of waiting full 20s timeout
-                    if (r == WIFI_REASON_NO_AP_FOUND || r == WIFI_REASON_AUTH_FAIL ||
-                        r == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT || r == WIFI_REASON_HANDSHAKE_TIMEOUT ||
-                        r == WIFI_REASON_ASSOC_FAIL) {
-                        if (r == WIFI_REASON_AUTH_FAIL || r == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT || r == WIFI_REASON_HANDSHAKE_TIMEOUT) {
+                    if (r != WIFI_REASON_ASSOC_LEAVE) {
+                        if (r == WIFI_REASON_AUTH_FAIL || r == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
+                            r == WIFI_REASON_HANDSHAKE_TIMEOUT || r == WIFI_REASON_MIC_FAILURE ||
+                            r == WIFI_REASON_AUTH_EXPIRE) {
                             Serial.println(F("[WIFI] Hint: Verify password, hotspot WPA2/WPA3 compatibility, and USB power stability."));
-                        } else if (r == WIFI_REASON_NO_AP_FOUND) {
-                            Serial.println(F("[WIFI] Hint: Hotspot not found on 2.4GHz. Verify Hotspot ON & AP Band = 2.4 GHz."));
+                        } else if (r == WIFI_REASON_NO_AP_FOUND ||
+                                   r == WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD ||
+                                   r == WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD) {
+                            Serial.println(F("[WIFI] Hint: Hotspot not found on 2.4GHz. Verify exact SSID (incl. spaces) & AP Band = 2.4 GHz."));
                         }
                         WiFi.disconnect(false, false);
                         wifiAttemptActive = false;
@@ -2226,7 +2676,7 @@ void networkTask(void *pvParameters) {
             }
         }
 
-        // 1. Drain queued RFID scans first
+        // 1. Drain queued RFID scans first & parse authorization result
         bool hasRfid = false;
         RfidScanPacket scanPkt;
         if (xSemaphoreTake(netMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
@@ -2240,18 +2690,33 @@ void networkTask(void *pvParameters) {
         if (hasRfid) {
             sanitizeJsonText(scanPkt.uid, cleanUid, sizeof(cleanUid));
             snprintf(jsonBuf, sizeof(jsonBuf), "{\"rfid_uid\":\"%s\"}", cleanUid);
-            int code = postJsonToBackend(BACKEND_BASE_URL RFID_SCAN_ENDPOINT, jsonBuf, errBuf, sizeof(errBuf));
+            String rfidRespBody;
+            int code = postJsonToBackend(BACKEND_BASE_URL RFID_SCAN_ENDPOINT, jsonBuf, errBuf, sizeof(errBuf), &rfidRespBody);
             if ((code >= 200 && code < 300) || code == 400 || code == 422) {
                 if (xSemaphoreTake(netMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
                     if (rqCount > 0) {
                         rqHead = (rqHead + 1) % RFID_QUEUE_CAPACITY;
                         rqCount--;
                     }
+                    if (code >= 200 && code < 300) {
+                        char resVal[24] = "";
+                        char wName[64] = "";
+                        extractJsonStringField(rfidRespBody, "result", resVal, sizeof(resVal));
+                        extractJsonStringField(rfidRespBody, "worker_name", wName, sizeof(wName));
+                        bool isAuthorized = (strcmp(resVal, "authorized") == 0);
+                        pendingRfidAuthorized = isAuthorized;
+                        strncpy(pendingRfidUid, cleanUid, sizeof(pendingRfidUid) - 1);
+                        pendingRfidUid[sizeof(pendingRfidUid) - 1] = '\0';
+                        strncpy(pendingRfidName, wName, sizeof(pendingRfidName) - 1);
+                        pendingRfidName[sizeof(pendingRfidName) - 1] = '\0';
+                        strncpy(pendingRfidStatusText, isAuthorized ? "APPROVED" : "DENIED", sizeof(pendingRfidStatusText) - 1);
+                        pendingRfidResultReady = true;
+                    }
                     xSemaphoreGive(netMutex);
                 }
                 if (code >= 200 && code < 300) {
                     netLastHttpCode = code;
-                    Serial.print(F("[CLOUD] RFID scan posted (HTTP "));
+                    Serial.print(F("[CLOUD] RFID scan verified (HTTP "));
                     Serial.print(code);
                     Serial.println(F(")"));
                 } else {
@@ -2267,7 +2732,6 @@ void networkTask(void *pvParameters) {
         // 2. Drain queued telemetry packets (up to 3 per pass)
         for (int batch = 0; batch < 3; batch++) {
             bool hasPkt = false;
-            TelemetryPacket pkt;
             int pendingBefore = 0;
             int pendingAfter = 0;
 
@@ -2291,16 +2755,34 @@ void networkTask(void *pvParameters) {
             long failAgeSec = (netLastFailMs > 0) ? (long)((millis() - netLastFailMs) / 1000UL) : -1L;
             int queueRemaining = (pendingBefore > 0) ? (pendingBefore - 1) : 0;
 
+            if (pkt.mpuOnline) {
+                snprintf(
+                    imuFieldsBuf,
+                    sizeof(imuFieldsBuf),
+                    "\"accel_x\":%.2f,\"accel_y\":%.2f,\"accel_z\":%.2f,\"acceleration\":%.2f,"
+                    "\"gyro_x\":%.2f,\"gyro_y\":%.2f,\"gyro_z\":%.2f,\"gyro_magnitude\":%.2f,"
+                    "\"imu_temp_c\":%.1f",
+                    pkt.accelX, pkt.accelY, pkt.accelZ, pkt.accelMag,
+                    pkt.gyroX, pkt.gyroY, pkt.gyroZ, pkt.gyroMag,
+                    pkt.imuTempC
+                );
+            } else {
+                snprintf(
+                    imuFieldsBuf,
+                    sizeof(imuFieldsBuf),
+                    "\"accel_x\":null,\"accel_y\":null,\"accel_z\":null,\"acceleration\":null,"
+                    "\"gyro_x\":null,\"gyro_y\":null,\"gyro_z\":null,\"gyro_magnitude\":null,"
+                    "\"imu_temp_c\":null"
+                );
+            }
+
             int written = snprintf(
                 jsonBuf,
                 sizeof(jsonBuf),
                 "{\"data_source\":\"hardware\",\"device_id\":\"%s\",\"firmware_version\":\"%s\","
                 "\"co_raw\":%d,\"co_mv\":%d,\"methane_raw\":%d,\"methane_mv\":%d,"
                 "\"water1_cm\":%.1f,\"water2_cm\":%.1f,\"water1_online\":%s,\"water2_online\":%s,"
-                "\"mpu_online\":%s,\"imu_chip\":\"%s\","
-                "\"accel_x\":%.2f,\"accel_y\":%.2f,\"accel_z\":%.2f,\"acceleration\":%.2f,"
-                "\"gyro_x\":%.2f,\"gyro_y\":%.2f,\"gyro_z\":%.2f,\"gyro_magnitude\":%.2f,"
-                "\"imu_temp_c\":%.1f,\"fall_detected\":%s,"
+                "\"mpu_online\":%s,\"imu_chip\":\"%s\",%s,\"fall_detected\":%s,"
                 "\"rfid_online\":%s,\"worker_uid\":\"%s\",\"worker_present\":%s,"
                 "\"gas_sensors_valid\":%s,\"water_sensors_valid\":%s,"
                 "\"gas_danger\":%s,\"gas_warning\":%s,\"water_danger\":%s,\"water_warning\":%s,"
@@ -2322,15 +2804,7 @@ void networkTask(void *pvParameters) {
                 pkt.water2Online ? "true" : "false",
                 pkt.mpuOnline ? "true" : "false",
                 cleanImuChip,
-                pkt.accelX,
-                pkt.accelY,
-                pkt.accelZ,
-                pkt.accelMag,
-                pkt.gyroX,
-                pkt.gyroY,
-                pkt.gyroZ,
-                pkt.gyroMag,
-                pkt.imuTempC,
+                imuFieldsBuf,
                 pkt.fallDetected ? "true" : "false",
                 pkt.rfidOnline ? "true" : "false",
                 cleanUid,

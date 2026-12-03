@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useSewer } from '../context/SewerContext';
 import { Badge } from '../components/common/Badge';
+import { calculateWaterLevelPct } from '../utils/waterLevel';
 
 export const EntryAuthPage: React.FC = () => {
   const {
@@ -203,7 +204,7 @@ export const EntryAuthPage: React.FC = () => {
                   </Badge>
                 </h4>
                 <p className="text-xs font-mono text-deep-graphite/60 mt-0.5">
-                  W1: {water.water1Online && water.water1Cm !== null ? `${water.water1Cm.toFixed(1)} cm` : 'OFFLINE'} | W2: {water.water2Online && water.water2Cm !== null ? `${water.water2Cm.toFixed(1)} cm` : 'OFFLINE'} (Safety Threshold &ge; 35cm)
+                  W1: {water.water1Online && water.water1Cm !== null ? `${water.water1Cm.toFixed(1)} cm (${calculateWaterLevelPct(water.water1Cm, water.water1Online) ?? '--'}%)` : 'SENSOR OFFLINE'} | W2: {water.water2Online && water.water2Cm !== null ? `${water.water2Cm.toFixed(1)} cm (${calculateWaterLevelPct(water.water2Cm, water.water2Online) ?? '--'}%)` : 'SENSOR OFFLINE'} (Threshold &ge; 35cm / &lt; 55%)
                 </p>
               </div>
             </div>

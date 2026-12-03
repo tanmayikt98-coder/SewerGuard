@@ -2,7 +2,7 @@ export type SystemStatus = 'SECURE' | 'WARNING' | 'CRITICAL' | 'ENTRY_GRANTED' |
 
 export type TelemetryDataSource = 'HARDWARE_LIVE' | 'HARDWARE_OFFLINE' | 'SIMULATED' | 'BACKEND_LIVE';
 
-export type HazardClassification = 'SAFE' | 'CAUTION' | 'DANGER';
+export type HazardClassification = 'SAFE' | 'CAUTION' | 'DANGER' | 'CRITICAL';
 
 export interface HardwareTelemetry {
   deviceId: string;
@@ -90,6 +90,8 @@ export interface WaterLevel {
   distanceCm: number | null; // Primary/minimum online clearance distance in cm
   water1Cm: number | null; // JSN-SR04T #1 (GPIO 16/17)
   water2Cm: number | null; // JSN-SR04T #2 (GPIO 25/26)
+  water1Pct: number | null; // Calibrated % = ((Empty - Current) / Depth) * 100
+  water2Pct: number | null; // Calibrated % = ((Empty - Current) / Depth) * 100
   water1Online: boolean | null;
   water2Online: boolean | null;
   waterDepthCm: number | null; // Simulator water depth in cm
